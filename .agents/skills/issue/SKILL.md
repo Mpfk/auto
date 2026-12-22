@@ -1,11 +1,11 @@
 ---
 name: issue
-description: Create or refine an Auto GitHub issue by checking duplicates, researching the request, and preparing the plan and acceptance criteria for Gate 1.
+description: "Search for existing work, research and define a testable Auto issue with Gate 1 evidence."
 ---
 
 # Issue
 
-Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md`, and
-`docs/auto/playbooks/issue.md` completely, then follow them. Default to an
-interactive Gate 1 unless the invoking context explicitly grants autonomy.
-
+Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md` and
+`docs/auto/playbooks/issue.md`. Follow the shared decisions and scope limits.
+Honor read-only planning. Capture the criteria and tenets for authorized work.
+Stop after intake if only this phase was requested.

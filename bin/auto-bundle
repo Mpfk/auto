@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Create or check a self-contained copy of the trusted Auto runtime."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTRACT = "AUTO-CORE-v2"
+MANIFEST = "auto-runtime.json"
+REQUIRED = ("bin/auto-coordinate", "bin/auto-work", "bin/auto-review-preflight",
+            "bin/auto-validate", "docs/auto/playbooks/core.md")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def catalogue(root):
+    return {p.relative_to(root).as_posix(): digest(p)
+            for p in sorted(root.rglob("*")) if p.is_file() and p != root / MANIFEST}
+
+
+def check(root):
+    meta = json.loads((root / MANIFEST).read_text())
+    if (meta.get("contract") != CONTRACT or meta.get("files") != catalogue(root)
+            or any(rel not in meta["files"] for rel in REQUIRED)
+            or CONTRACT not in (root / "docs/auto/playbooks/core.md").read_text()
+            or any(p.is_symlink() for p in root.rglob("*"))):
+        raise ValueError("incompatible or incomplete Auto runtime, rebuild from the trusted source")
+    return meta
+
+
+def build(root):
+    if root == ROOT or ROOT in root.parents:
+        raise ValueError("choose a new destination outside the source repository")
+    if not all((ROOT / name).is_file() for name in REQUIRED):
+        raise ValueError("incompatible source, missing a required command or playbook")
+    files = set()
+    for pattern in ("README.md", "bin/auto-*", "bin/auto_*.py", "bin/auto_*/*.py",
+                    "docs/auto/playbooks/*.md", "docs/auto/*.json",
+                    "docs/auto/lifecycle.md", "docs/auto/validation.md",
+                    "docs/auto/github-access.md", "docs/auto/profiles.md",
+                    "docs/auto/UPGRADING.md", "docs/auto/codex-setup.md",
+                    "docs/auto/copilot-cloud-setup.md",
+                    "docs/auto/coordination.md", "docs/auto/agent-flow.md",
+                    ".github/labels.yml", ".githooks/lib/detect.sh"):
+        files.update(p for p in ROOT.glob(pattern) if p.is_file())
+    root.mkdir(parents=True, exist_ok=False)
+    for source in files:
+        if source.resolve() != source:
+            raise ValueError("symlink in source runtime")
+        dest = root / source.relative_to(ROOT)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, dest)
+    meta = dict(contract=CONTRACT, files=catalogue(root))
+    (root / MANIFEST).write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=["build", "verify"])
+    parser.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    root = args.destination.resolve()
+    try:
+        if args.operation == "build":
+            build(root)
+        meta = check(root)
+        print(f"{CONTRACT} verified ({len(meta['files'])} files)")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        sys.exit(f"incompatible Auto runtime: {error}")
+
+
+if __name__ == "__main__":
+    main()

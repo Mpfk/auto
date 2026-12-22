@@ -1,52 +1,55 @@
-# Review contract
+# Independent review
 
-Contract: `AUTO-REVIEW-v1`
+Contract `AUTO-REVIEW-v2`. Apply [core](core.md) and [GitHub](github.md).
 
 ## Inputs
 
-- Issue number, PR and branch, current head SHA, and acceptance criteria.
-- Green CI status and the configured test suite.
-- Native review state and finding links when Codex performs the review.
+Issue criteria and project tenets, PR, full diff against the current target,
+revision, validation records, authors and repairers, and available review sources.
 
 ## Outputs
 
-- Deterministic preflight output from `bin/auto-review-preflight`.
-- A semantic review verdict covering correctness, security, regressions, tests,
-  docs, and every acceptance criterion.
-- An issue comment in this normalized form:
+Run `bin/auto-review-preflight`. Record evidence on the issue in this form.
+The record links to trusted evidence and does not independently authorize merge.
 
 ```markdown
 ## Review: PASS|FAIL
-- Provider: `codex-native|codex-local|claude|copilot`
+- Provider: `codex-native|codex-local|claude|copilot` or approved human/agent
+- Reviewer: verified identity or independent session and source link
+- PR: owner/repository#number
 - Reviewed head SHA: `<40-character SHA>`
-- Preflight: `PASS|FAIL`
-- Finding links: `<links or None>`
+- Criteria: each criterion and project tenet mapped to evidence
+- Preflight: `PASS|FAIL` with tested revision and result link
+- Finding links: links or None
 ```
-
-Add a concise summary and actionable failing checks below the record.
-
-## Codex review routing
-
-For a Codex-driven PR, post `@codex review` and wait at most five minutes for a
-completed review of the current head. Native PASS additionally requires no
-unresolved P0/P1 findings. If native review is unavailable, errors, or times
-out, run this local review workflow and record provider `codex-local`.
 
 ## State transitions
 
-Only a draft PR with green CI enters `status/review`. PASS permits the PR to be
-readied and Gate 2 to be presented. FAIL returns to development without
-advancing the gate.
+Review the full current diff, including security, regressions, test quality,
+TDD order, Conventional Commits, documentation placement and project tenets.
+Verify a qualified human or independent session, separate from authors and
+repairers. For Codex PRs request `@codex review` once per head. If unavailable,
+errored or incomplete after five minutes, use an independent `codex-local`
+session in the active environment. A timeout never resolves a finding.
+
+When a trusted external runtime and authenticated GitHub CLI are available,
+set the private scope's `review_adapter` to the absolute path of
+`bin/auto-codex-review` in that runtime. The read-only adapter checks the
+published commit, GitHub bot identity, edit provenance and completed summary.
+A changed format, findings or missing evidence requires independent verification
+through another trusted review source. The agent issues the review request.
+
+Keep blockers in draft. Link a reproduction, fix the cause and rerun affected
+checks. Use [repair coordination](../coordination.md) for distinct findings.
+Re-review every new head. A separate person or session verifies repairs.
 
 ## Stopping conditions
 
-Fail on stale head, non-green CI, non-Conventional commits, TDD ordering
-violations, misplaced docs, failing configured tests, missing acceptance
-coverage, unresolved P0/P1 findings, or substantive semantic defects.
+Missing coverage or identity, stale head, failed preflight, unresolved P0/P1,
+failed required checks, substantive defects or a self-review block readiness.
+Avoid blocking on personal preferences.
 
 ## Gate authority
 
-Review supplies Gate 2 evidence but cannot approve Gate 2 or merge. Gate 2 must
-reject absent records, `FAIL`, a non-PASS preflight, or a reviewed SHA different
-from the PR's current head.
-
+Review is evidence. Any mandatory GitHub approval is a separate requirement.
+A comment, verdict field or provider string alone is insufficient.

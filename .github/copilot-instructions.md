@@ -1,32 +1,13 @@
-# Auto — GitHub Copilot adapter
+# Auto for GitHub Copilot
 
-Auto's provider-neutral rules live in `docs/auto/playbooks/core.md`. Read that
-file and `docs/auto/playbooks/github.md` before acting, then read the playbook
-for the active phase. These shared contracts preserve the existing issue-first,
-two-gate, TDD, Conventional Commit, draft-PR, review, CI fallback, and
-verified-merge behavior.
+Use Auto for ordinary implementation requests, fixes and resumed tasks.
+Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/auto.md` and
+`docs/auto/playbooks/github.md`. Use the relevant phase playbook. Use the orchestrate agent for delivery and the phase agents for scoped work.
+See `docs/auto/copilot-cloud-setup.md` for GitHub access.
 
-## Copilot interface
-
-The agents in `.github/agents/` are thin adapters:
-
-- `orchestrate` and `issue` -> `docs/auto/playbooks/issue.md`
-- `research` -> `docs/auto/playbooks/research.md`
-- `develop` -> `docs/auto/playbooks/develop.md`
-- `documentation` -> `docs/auto/playbooks/document.md`
-- `review` -> `docs/auto/playbooks/review.md`
-- `merge` -> `docs/auto/playbooks/merge.md`
-
-Use the configured GitHub MCP tools in GitHub-hosted Copilot. In a local
-environment, authenticated `gh` is preferred when present. Test the needed
-capability and follow `docs/auto/github-access.md` instead of assuming a
-specific tool is available.
-
-Copilot has no structured gate selection UI: present Gate 1 or Gate 2 in plain
-text and wait for typed approval. Do not infer autonomous gate authority from an
-ordinary implementation request. When Actions are unavailable and zero checks
-exist, follow the shared CI fallback requirements and record the local result.
-
-Every specialist prompt must materialize the issue number, branch, task,
-acceptance criteria, relevant paths, and done condition. Keep PRs draft until
-CI and the normalized review record pass.
+Run `bin/setup-hooks` in every native checkout and worktree. Respect the trusted
+request and explicit draft or planning limits. Apply project tenets, record
+Gate 1 on the issue, and commit a failing test first. Keep a linked draft PR
+until required evidence and an independent review are verified. If GitHub
+Actions are unavailable, apply `docs/auto/validation.md`. Recheck external
+controls, merge only under delegated authority and verify cleanup.

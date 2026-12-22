@@ -1,34 +1,44 @@
-# Autonomous state progression contract
+# From request to delivery
 
-Contract: `AUTO-AUTO-v1`
+Contract `AUTO-AUTO-v2`. Apply [core](core.md) and [GitHub](github.md).
 
 ## Inputs
 
-- An issue number or a concrete request.
-- Explicit `$auto` invocation or clear hands-off completion/merge language.
-- Current issue, branch, PR, CI, and review state.
+A trusted task, issue or PR and the target project's constraints. Read
+[the command guide](../agent-flow.md) and inspect available capabilities.
+Use the same path for a plain request and an explicit workflow invocation.
 
 ## Outputs
 
-- The issue advanced as far as its verified state allows, ideally through a
-  verified merge and `status/done`.
-- Exact next action when blocked, with enough state to resume idempotently.
+A verified result for every in-scope issue, the combined outcome for a parent,
+or a precise description of pending work with owner and next safe action.
 
 ## State transitions
 
-Detect the current label and resume at the matching phase. Chain `issue`,
-`research`, `develop`, `document`, `review`, and `merge` without repeating
-completed work. Fan out only independent tasks and serialize overlapping files.
+1. Route once. Use GitHub records, commits and verified evidence to resume.
+   A merged PR goes directly to verification and cleanup. Never recreate its branch.
+2. Search before filing an [issue](issue.md). Record research, tenets and Gate 1.
+   Split work only when each result can be delivered safely on its own.
+3. One coordinator owns the [schedule](../coordination.md). Fan out independent
+   writers in isolated worktrees or cloud tasks. Sequence overlapping work.
+   Give every worker its issue, scope, allowed paths, dependencies and checks.
+   Require host confirmation of each start. Workers never delegate recursively.
+4. [Develop](develop.md), [document](document.md) and [review](review.md).
+   Fix failures, rerun affected checks and refresh review on every new head.
+   GitHub Actions are optional. Apply the [validation rules](../validation.md)
+   even when Actions are unavailable.
+5. [Merge](merge.md) each passing PR in turn. Recheck remaining PRs against
+   the updated target. Verify cleanup and run combined acceptance before closing
+   the parent. Record a failed outcome and schedule a linked repair if needed.
 
 ## Stopping conditions
 
-Stop on missing capability, failed tests/CI/review, conflicts, exhausted bounded
-waits, or a scope decision not covered by the autonomy grant. A running CI job
-is a resumable pause, not permission to skip the CI gate.
+Wait only for bounded operations. Preserve explicit holds. If a worker
+disappears, reconcile its checkout, commits and PR before assigning another.
+A stopped task needs a new authorized invocation or a configured host trigger.
 
 ## Gate authority
 
-Explicit `$auto` or unmistakable hands-off completion/merge language grants
-self-approval of Gate 1 and Gate 2 for the scoped issue after their preconditions
-hold. An ordinary implementation request does not.
-
+Apply the requester's trusted limits, including draft-only and phase-only
+requests. Automatically record both decisions when delegated and proved.
+The coordinator retains responsibility for merge and final verification.

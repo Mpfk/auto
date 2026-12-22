@@ -1,13 +1,11 @@
 ---
-description: Run Auto's deterministic and semantic pre-merge review and record normalized evidence.
+description: "Independently review the current PR head against Auto evidence and project requirements."
 argument-hint: issue_number branch "acceptance criteria"
 ---
 
-Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md`, and
-`docs/auto/playbooks/review.md` completely. Parse `$ARGUMENTS` in the documented
-order and stop if any input is missing.
+Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md` and
+`docs/auto/playbooks/review.md`. Follow the shared decisions and scope limits.
+Use an independent session. Run `bin/auto-review-preflight` and map the latest
+diff to criteria. Return unresolved findings. Leave merging to the coordinator.
 
-Confirm green CI, run `bin/auto-review-preflight`, inspect the complete diff and
-acceptance coverage, and post the normalized issue record with provider
-`claude`. Review is read-only except for tests and the evidence comment. Do not
-ready or merge the PR.
+Use `$ARGUMENTS` as task context within the current request.

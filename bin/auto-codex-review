@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Read-only auto.review/v1 adapter for the GitHub-hosted Codex reviewer."""
+import json
+import re
+import sys
+
+sys.dont_write_bytecode = True
+from auto_host import Block, GitHub
+
+BOT = "chatgpt-codex-connector"
+USER_ID = 199175422
+HEADER = "<!-- codex-pull-request-review-summary -->"
+STATE = re.compile(r"<!-- codex-review-state:v1 (.+?) -->")
+
+
+def verified_source(comments, head):
+    summaries = [c for c in comments if c["user"].get("id") == USER_ID
+                 and c["user"]["type"] == "Bot" and c["user"]["login"] == BOT + "[bot]"
+                 and (c.get("body") or "").startswith(HEADER)]
+    if len(summaries) != 1:
+        raise ValueError("expected one GitHub Codex review summary")
+    matches = STATE.findall(summaries[0]["body"])
+    if len(matches) != 1:
+        raise ValueError("unrecognized Codex summary")
+    review = json.loads(matches[0])["code_review"]
+    if (review["commit_sha"] != head or review["status"] != "completed"
+            or review["has_any_findings"] is not False
+            or review["has_unresolved_findings"] is not False):
+        raise ValueError("no clean, completed native review on the requested commit")
+    return summaries[0]["html_url"]
+
+
+def review(request):
+    if (request["schema"] != "auto.review/v1" or type(request["pr"]) is not int
+            or request["pr"] <= 0 or not re.fullmatch("[0-9a-f]{40}", request["head"])):
+        raise ValueError("expected a scoped Auto review request")
+    gh = GitHub(request["repo"])
+    number = request["pr"]
+    pr = gh.get(f"pulls/{number}")
+    if pr["state"] != "open" or pr["head"]["sha"] != request["head"]:
+        raise ValueError("published PR head changed")
+    comments = gh.all(f"issues/{number}/comments")
+    source = verified_source(comments, request["head"])
+    original = next(c for c in comments if c["html_url"] == source)
+    # A maintainer can edit other users' issue comments. Require live editor
+    # provenance and identical content across both authenticated reads.
+    latest = gh.graph("""
+      query($id:ID!){node(id:$id){... on IssueComment{
+        url body lastEditedAt editor{login __typename} author{login __typename}
+      }}}
+    """, id=original["node_id"])["node"]
+    identity = {"login": BOT, "__typename": "Bot"}
+    if (latest["author"] != identity or latest["url"] != source or latest["body"] != original["body"]
+            or (latest["lastEditedAt"] and latest["editor"] != identity)):
+        raise ValueError("review source changed or edited by another principal")
+    return dict(request, provider="codex-native", reviewer=BOT + "[bot]",
+                source=source, verdict="PASS", findings=[])
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(review(json.load(sys.stdin))))
+    except (Block, KeyError, TypeError, ValueError, OSError) as exc:
+        sys.exit(f"Independent review unavailable: {exc}")

@@ -1,5 +1,5 @@
 ---
-description: "Runs Auto's deterministic and semantic pre-merge validation and records a normalized review."
+description: "Independently review the current PR head against Auto evidence and project requirements."
 tools: [read, search, execute, "github/*", "github-mcp-server/*"]
 user-invocable: false
 mcp-servers:
@@ -11,8 +11,7 @@ mcp-servers:
       X-MCP-Toolsets: "repos,issues,pull_requests,users,context"
 ---
 
-Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md`, and
-`docs/auto/playbooks/review.md`. Require materialized issue, branch, and
-acceptance criteria. Confirm green CI, run `bin/auto-review-preflight`, review
-the full diff, and post evidence with provider `copilot`. Do not ready or merge
-the PR.
+Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md` and
+`docs/auto/playbooks/review.md`. Follow the shared decisions and scope limits.
+Use an independent session. Run `bin/auto-review-preflight` and map the latest
+diff to criteria. Return unresolved findings. Leave merging to the coordinator.

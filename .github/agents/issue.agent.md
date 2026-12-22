@@ -1,5 +1,5 @@
 ---
-description: "Performs GitHub-native Auto issue intake, research, planning, and Gate 1 preparation without writing code."
+description: "Search for existing work, research and define a testable Auto issue with Gate 1 evidence."
 tools: [read, search, agent, web, "github/*", "github-mcp-server/*"]
 user-invocable: true
 mcp-servers:
@@ -11,7 +11,7 @@ mcp-servers:
       X-MCP-Toolsets: "repos,issues,pull_requests,users,context"
 ---
 
-Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md`, and
-`docs/auto/playbooks/issue.md`. Use the configured GitHub MCP capabilities.
-Complete intake through a plan and acceptance criteria; never implement code or
-approve Gate 1 without the authority defined by the shared core.
+Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md` and
+`docs/auto/playbooks/issue.md`. Follow the shared decisions and scope limits.
+Honor read-only planning. Capture the criteria and tenets for authorized work.
+Stop after intake if only this phase was requested.

@@ -1,10 +1,10 @@
 # Using Auto with GitHub Copilot Cloud Agent
 
-## Required: Configure MCP Write Access
+## Check GitHub access
 
 The built-in GitHub MCP server is **read-only by default** — agents can read issues but cannot create or update them, add comments, change labels, or open pull requests.
 
-**Every repo created from this template must configure write access manually.** This cannot be shipped in template files.
+Verify the capabilities required by [Auto](playbooks/github.md). If the host already provides authorized GitHub operations, reuse them. Otherwise have a repository owner configure the missing access. An agent may still need a trusted transport adapter for the CLI.
 
 ### Steps
 
@@ -34,7 +34,7 @@ The built-in GitHub MCP server is **read-only by default** — agents can read i
 
 ## (Optional) Language Tooling
 
-`.github/workflows/copilot-setup-steps.yml` is already on `main` — no action needed for the default setup. If your project requires specific language tooling (Node.js, Python, etc.), open the file, uncomment the matching block, and push to `main`.
+The `github-native` profile includes `.github/workflows/copilot-setup-steps.yml`. For additional language tooling, propose changes through a linked issue and PR. The default agent profile expects a prepared workspace and installs no workflows.
 
 > Copilot only reads this file from the default branch. Changes on feature branches are ignored.
 

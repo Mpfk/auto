@@ -1,14 +1,11 @@
 ---
 name: review
-description: Review an Auto PR at its current head using deterministic preflight plus native Codex review or the bounded local fallback, and record normalized evidence.
+description: "Independently review the current PR head against Auto evidence and project requirements."
 ---
 
 # Review
 
-Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md`, and
-`docs/auto/playbooks/review.md` completely, then follow them.
-
-Run `bin/auto-review-preflight`. For Codex-driven PRs, request `@codex review`
-and wait no more than five minutes. If native review is unavailable, errors, or
-times out, perform the semantic review locally and record `codex-local`.
-
+Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md` and
+`docs/auto/playbooks/review.md`. Follow the shared decisions and scope limits.
+Use an independent session. Run `bin/auto-review-preflight` and map the latest
+diff to criteria. Return unresolved findings. Leave merging to the coordinator.
