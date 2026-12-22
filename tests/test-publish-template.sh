@@ -10,6 +10,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PUBLISH="$ROOT/bin/publish-template"
 
+# A pre-push hook exports Git variables for the calling worktree. Never let
+# those point a fixture's init or command detection back at the source repo.
+git_vars="$(git -C "$ROOT" rev-parse --local-env-vars)" || exit 1
+while IFS= read -r key; do unset "$key"; done <<< "$git_vars"
+
 PASS=0
 FAIL=0
 pass() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
@@ -107,6 +112,7 @@ for profile in agent on-demand github-native; do
 done
 
 # Run the same repository-aware detection used in a user's fresh checkout.
+git init -q -b main "$SNAP" || exit 1
 if (cd "$SNAP" && [[ "$(git rev-parse --show-toplevel 2>/dev/null)" == "$(pwd -P)" ]]); then
   pass "detection uses the exported repository"
 else

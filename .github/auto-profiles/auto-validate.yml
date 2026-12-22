@@ -21,6 +21,11 @@ on:
         description: Trusted policy digest
         type: string
         required: true
+      risk:
+        description: Effective risk floor for this revision
+        type: choice
+        options: [docs, routine, high]
+        required: true
       request_id:
         description: Auto request digest
         type: string
@@ -50,6 +55,7 @@ jobs:
       HEAD_SHA: ${{ inputs.head }}
       BASE: ${{ inputs.base }}
       POLICY: ${{ inputs.policy }}
+      RISK: ${{ inputs.risk }}
       REQUEST_ID: ${{ inputs.request_id }}
       CHECKS: ${{ inputs.checks }}
     steps:

@@ -47,9 +47,10 @@ run elsewhere. Never start a run to work around a test failure.
    cloud workspace first under automatic policy. Check that Actions, the
    workflow, permissions, image and runner can cover the outstanding work.
 2. Record one dispatch intent. Dispatch `auto-validate.yml` on the default
-   branch with `pr`, `head`, `base`, `policy`, `request_id` and a JSON `checks`
+   branch with `pr`, `head`, `base`, `policy`, `risk`, `request_id` and a JSON `checks`
    list of outstanding IDs. The request ID identifies the repository, PR,
-   revision, base, policy and workflow. Recover a lost response by finding
+   revision, base, policy, effective risk and workflow. The trusted verifier
+   honors a higher risk floor. Recover a lost response by finding
    `Auto validation <request_id>`. If the match is ambiguous, wait and recheck.
 3. The trusted workflow checks an open same-repository PR against GitHub before
    and after execution. It requires both the dispatch commit and current target

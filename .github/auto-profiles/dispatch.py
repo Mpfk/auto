@@ -20,6 +20,7 @@ def verify(env):
     if (env["GITHUB_REF"] != f"refs/heads/{branch}" or env["GITHUB_SHA"] != base
             or not re.fullmatch(r"[1-9][0-9]*", number)
             or not all(re.fullmatch(r"[a-f0-9]{40}", sha) for sha in (head, base))
+            or env["RISK"] not in ("docs", "routine", "high")
             or not re.fullmatch(r"[a-f0-9]{64}", env["POLICY"])):
         raise ValueError("Dispatch requires the default branch and complete PR, commit and policy IDs")
     checks = json.loads(env["CHECKS"])
@@ -28,7 +29,7 @@ def verify(env):
             or len(checks) != len(set(checks))):
         raise ValueError("Select one or more distinct check IDs")
     request = {"repo": repo.lower(), "pr": int(number), "head": head, "base": base,
-               "policy": env["POLICY"], "workflow": "auto-validate.yml"}
+               "policy": env["POLICY"], "risk": env["RISK"], "workflow": "auto-validate.yml"}
     encoded = json.dumps(request, sort_keys=True, separators=(",", ":")).encode()
     if hashlib.sha256(encoded).hexdigest() != env["REQUEST_ID"]:
         raise ValueError("Request ID does not match this revision and policy")
@@ -63,7 +64,8 @@ def run(env):
         "--base", env["BASE"], "--expected-base", env["BASE"],
         "--expected-head", env["HEAD_SHA"], "--expected-policy", env["POLICY"],
         "--repo", env["GITHUB_REPOSITORY"], "--pr", env["PR"],
-        "--runner", "github-actions", "--only-actions", "--checks", env["CHECKS"], "--json",
+        "--runner", "github-actions", "--only-actions", "--checks", env["CHECKS"],
+        "--risk", env["RISK"], "--json",
     ]
     with (Path(env["RUNNER_TEMP"]) / "evidence.json").open("wb") as report:
         subprocess.run(command, stdout=report, check=True)
