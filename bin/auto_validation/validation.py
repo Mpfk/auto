@@ -12,6 +12,7 @@ import time
 import uuid
 
 from .actions import Actions, FailedRun, Unavailable, WORKFLOW_PATH
+from .execution import PROOF_VERSION, has_execution_proof
 from .policy import DOCS, digest, policy_for, require
 
 
@@ -64,15 +65,19 @@ class Validation:
                 "Invalid Actions check selection")
             self.checks = {k: self.checks[k] for k in subset}
         self.scoped = set()
+        self.legacy_inputs = {}
         for name, spec in self.checks.items():
             # Only approved, explicit scopes may narrow the default whole-tree key.
             inputs = repo.inputs(spec.get("inputs"))
             if inputs != repo.tree:
                 self.scoped.add(name)
-            spec["inputs"] = digest([name, spec, inputs, repo.base, policy["policy"]])
+            key = [name, spec.copy(), inputs, repo.base, policy["policy"]]
+            self.legacy_inputs[name] = digest(key)
+            spec["inputs"] = digest([PROOF_VERSION, *key])
         result.update(self.identity, issue=args.issue, required=sorted(self.checks), attempts=[], reused=[],
                       missing=sorted(self.checks), availability={}, coverage="incomplete")
         self.found = {}
+        self.completed_numbers = {}
         self.waiting_for = {}
         self.pending = set()
         self.action = None
@@ -100,8 +105,10 @@ class Validation:
                     if different and key not in self.scoped:
                         continue
                     spec = self.checks.get(key)
-                    if not (spec and provider in spec["providers"] and check.get("command") == spec["command"]
-                            and check.get("inputs") == spec["inputs"]):
+                    if not (spec and provider in spec["providers"] and check.get("command") == spec["command"]):
+                        continue
+                    legacy = check.get("inputs") == self.legacy_inputs[key]
+                    if check.get("inputs") != spec["inputs"] and not legacy:
                         continue
                     execution = (key, provider, attempt.get("id"))
                     number = attempt.get("number")
@@ -121,6 +128,12 @@ class Validation:
                         continue
                     if check["result"] == "PASS" and not re.search(spec.get("environment", ""), attempt["environment"]):
                         continue
+                    # Reconcile terminal observations independently of coverage.
+                    # Obsolete successes cannot supersede recorded failures or
+                    # establish current execution proof.
+                    self.completed_numbers[execution] = max(number, self.completed_numbers.get(execution, 0))
+                    if legacy and check["result"] == "PASS":
+                        continue
                     previous = self.found.get(execution)
                     # Keep other executions independent. If two observations of
                     # the same attempt disagree, a recorded failure wins.
@@ -130,9 +143,12 @@ class Validation:
 
     def collect(self):
         self.pending = {execution[0] for execution, minimum in self.waiting_for.items()
-                        if self.found.get(execution, {}).get("number", 0) < minimum}
+                        if self.completed_numbers.get(execution, 0) < minimum}
         successful, failed = set(), set()
-        for (key, _, _), attempt in self.found.items():
+        for execution, attempt in self.found.items():
+            key = execution[0]
+            if attempt["outcome"] == "PASS" and attempt["number"] < self.completed_numbers[execution]:
+                continue
             if attempt not in self.result["attempts"]:
                 self.result["attempts"].append(attempt)
             if attempt["outcome"] == "FAIL":
@@ -161,8 +177,7 @@ class Validation:
                 self.result["errors"].append(output)
         else:
             code, output = self.repo.execute(["bash", "-eo", "pipefail", "-c", check["command"]])
-        if code == 0 and (re.search(r"(?im)^\s*(?:0 passing|# tests 0|[1-9][0-9]* skipped|0 tests? (?:executed|ran)|no tests? (?:ran|found))", output)
-                          or ("pass_pattern" in check and not re.search(check["pass_pattern"], output))):
+        if code == 0 and not has_execution_proof(check, output):
             self.result["errors"].append(f"{name}: no passing execution proof. Inspect skipped tests.")
             return
         outcome = "PASS" if code == 0 else "FAIL"
@@ -175,7 +190,9 @@ class Validation:
         attempt = dict(id=run_id, number=number, runner=provider, provider=provider, started_at=started,
                        environment=environment,
                        finished_at=now(), executed=[execution], skipped=[], outcome=outcome)
-        self.found[(name, provider, run_id)] = attempt
+        key = (name, provider, run_id)
+        self.found[key] = attempt
+        self.completed_numbers[key] = max(number, self.completed_numbers.get(key, 0))
 
     def run(self):
         args, result = self.args, self.result
