@@ -79,8 +79,23 @@ for adapter in "${adapters[@]}"; do
   if [[ "$lines" -le 80 ]]; then pass "$adapter remains a thin adapter"; else fail "$adapter duplicates shared workflow logic ($lines lines)"; fi
 done
 
-expect_contains "docs/auto/playbooks/core.md" "AUTO-CORE-v1" "shared core has a stable contract id"
-expect_contains "docs/auto/playbooks/core.md" "status/draft -> status/researching -> status/planning -> Gate 1 -> status/ready -> status/in-progress -> CI -> status/review -> Gate 2 -> status/done" "all adapters share one state transition contract"
+expect_contains "docs/auto/playbooks/core.md" "AUTO-CORE-v2" "shared core has a stable contract id"
+expect_contains "docs/auto/playbooks/core.md" "bin/auto-coordinate" "workflow uses shared routing"
+expect_contains "docs/auto/playbooks/core.md" "bin/auto-work" "workflow uses shared lifecycle"
+expect_contains "docs/auto/playbooks/review.md" "independent" "reviewer independence is mandatory"
+expect_contains "docs/auto/playbooks/merge.md" "cleanup_complete" "cleanup is verified"
+expect_contains "AGENTS.md" "ordinary implementation" "plain implementation requests use Auto"
+expect_contains "README.md" '## Tenets' "README identifies the shared tenets"
+if awk '/^## Tenets/{t=NR} /^\*\*[1-9][0-9]*\./{n++} /^flowchart/{d=NR} /^## Quick start/{s=NR} END{exit !(t && t<d && d<s && n>=10)}' "$ROOT/README.md"; then
+  pass "tenets and workflow precede setup"
+else
+  fail "start README with all ten tenets and the full workflow"
+fi
+for adapter in "${adapters[@]}" AGENTS.md .agents/skills/*/SKILL.md; do
+  if grep -Ei 'interactive gate|CI green|green CI|explicit .* grants' "$ROOT/$adapter"; then
+    fail "$adapter retains obsolete gate or trust rules"
+  fi
+done
 expect_contains "docs/auto/playbooks/review.md" 'codex-native|codex-local|claude|copilot' "review provider values are normalized"
 expect_contains "docs/auto/playbooks/review.md" "Reviewed head SHA" "review evidence records the reviewed head"
 expect_contains "docs/auto/playbooks/review.md" "Preflight" "review evidence records preflight"
