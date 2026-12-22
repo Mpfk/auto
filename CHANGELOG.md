@@ -7,13 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [2.0.0] - 2026-12-22
 
-- Agent Native validates in local and hosted workspaces without GitHub Actions.
-  GitHub Native retains the reusable PR checks and hosted Copilot setup.
-- Retired the `on-demand` template, dispatch workflow, artifact reader and
-  Actions validation runner. [Migrate explicit runner policies](docs/auto/UPGRADING.md#retiring-on-demand-validation)
-  before upgrading. Existing repository protections still apply.
+### Breaking Changes
+
+- The agent owns routine issue, branch and PR coordination. The default
+  snapshot has no workflows. Preserve project checks and review requirements
+  during the [major upgrade](docs/auto/UPGRADING.md#v200-2026-12-22).
+- Validation uses trusted configuration and independently verifiable outcomes.
+  Replace obsolete preflight overrides and retire intermediate on-demand
+  runner settings. Existing unresolved failures and pending checks still block.
+
+### Added
+
+- Split complex requests into linked issues and isolated workspaces, merge
+  each eligible PR independently and recheck siblings against the new base.
+- Run checks on local or hosted workspaces, reuse current authenticated
+  evidence, and rerun missing or unverifiable checks on a capable runner.
+- Use the same playbooks and portable Auto Developer runtime in repositories
+  with or without a framework installation. Keep GitHub Native available for
+  hosted PR checks and Copilot setup.
+
+### Fixed
+
+- Reject empty and fully skipped suites. Replay the original failing assertion
+  against the reviewed revision and invalidate stale review evidence.
+- Honor explicit holds, recover interrupted cleanup and verify the merged
+  tree, issue closure and removal of unchanged task branches and worktrees.
+- Preserve correctly named required checks for Auto and the GitHub Native
+  reusable caller. The existing caller retains its inputs and permissions.
 
 ## [0.4.0] - 2026-09-18
 
@@ -95,7 +117,8 @@ First properly signed release. Supersedes the unsigned `v0.1.0` pilot tag.
 - Copilot agent definitions (`.github/agents/`) for GitHub-native orchestration.
 - Documentation: `docs/auto/agent-flow.md`, `docs/auto/github-access.md`, `docs/auto/copilot-cloud-setup.md`.
 
-[Unreleased]: https://github.com/Mpfk/auto/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Mpfk/auto/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Mpfk/auto/compare/v0.4.0...v2.0.0
 [0.4.0]: https://github.com/Mpfk/auto/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Mpfk/auto/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Mpfk/auto/compare/v0.1.0...v0.2.0
