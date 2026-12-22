@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/test-publish-template.sh
 # Exercises bin/publish-template: build the consumer-form template snapshot into
-# a temp dir and assert the tree matches the native-distribution contract.
+# temporary directories and assert the workflow allowlist for each profile.
 # Exit 0 on all-pass, non-zero on any failure.
 
 set -u
@@ -27,7 +27,11 @@ fi
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
-if ! "$PUBLISH" --out "$OUT/snap" >/dev/null 2>"$OUT/err"; then
+build() {
+  "$PUBLISH" --ref "${TEMPLATE_REF:-HEAD}" "$@"
+}
+
+if ! build --out "$OUT/snap" >/dev/null 2>"$OUT/err"; then
   echo "  FAIL: 'publish-template --out' exited non-zero:"
   sed 's/^/    /' "$OUT/err"
   echo ""
@@ -36,17 +40,89 @@ if ! "$PUBLISH" --out "$OUT/snap" >/dev/null 2>"$OUT/err"; then
 fi
 SNAP="$OUT/snap"
 
-# 1. Consumer-form pr-checks.yml references the upstream reusable workflow @v1.
-PRC="$SNAP/.github/workflows/pr-checks.yml"
-if [[ -f "$PRC" ]] && grep -qF 'uses: Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1' "$PRC"; then
-  pass "pr-checks.yml references reusable-pr-checks.yml@v1 (remote ref)"
+# 1. Check which workflows can actually be triggered, including future additions
+# to the framework. A skipped or cancelled job would still create a run.
+workflows() {
+  find "$1/.github/workflows" -type f \( -name '*.yml' -o -name '*.yaml' \) -exec basename {} \; | LC_ALL=C sort
+}
+if [[ -z "$(workflows "$SNAP")" ]]; then
+  pass "default template installs no workflows"
 else
-  fail "pr-checks.yml must reference Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1"
+  fail "default template installs event workflows"
 fi
-if [[ -f "$PRC" ]] && grep -qE 'uses:\s*\./\.github/workflows/' "$PRC"; then
-  fail "pr-checks.yml must NOT keep the local ./ ref (that breaks @v1 auto-updates)"
+if build --profile invalid --out "$OUT/invalid" >"$OUT/err" 2>&1 || [[ -e "$OUT/invalid" ]]; then
+  fail "unknown profiles must fail before building"
 else
-  pass "pr-checks.yml has no local ./ workflow ref"
+  pass "unknown profiles are rejected before building"
+fi
+
+for profile in agent on-demand github-native; do
+  dest="$OUT/$profile"
+  if ! build --profile "$profile" --out "$dest" >/dev/null 2>"$OUT/err"; then
+    fail "$profile build failed: $(cat "$OUT/err")"
+    continue
+  fi
+  expected=""
+  dispatch=disabled
+  case "$profile" in
+    on-demand)
+      expected="auto-validate.yml"
+      dispatch=last-resort
+      if python3 -B "$ROOT/tests/test-dispatch.py" "$dest"; then
+        pass "dispatch validates the PR and isolates the trusted runner"
+      else
+        fail "dispatch verification failed"
+      fi
+      ;;
+    github-native)
+      expected=$'copilot-setup-steps.yml\npr-checks.yml'
+      if grep -qF 'uses: Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1' "$dest/.github/workflows/pr-checks.yml" &&
+         ! grep -Eq 'workflow_run|pull_request_target|issue_comment|issues: write|contents: write' "$dest/.github/workflows/"*.yml; then
+        pass "GitHub-native PR checks use the read-only upstream @v1 caller"
+      else
+        fail "GitHub-native checks must use the upstream @v1 caller without hosted mutations"
+      fi
+      ;;
+  esac
+  if [[ "$(workflows "$dest")" == "$expected" ]]; then
+    pass "$profile has exactly its allowed workflows"
+  else
+    fail "$profile workflow inventory: $(workflows "$dest")"
+  fi
+  if grep -qxF 'TEST_CMD=""' "$dest/workflow.conf" &&
+     grep -qxF "ACTIONS_DISPATCH=$dispatch" "$dest/workflow.conf" &&
+     ! grep -qE 'tests/(all|workflow-config\.sh)' "$dest/workflow.conf"; then
+    pass "$profile has consumer defaults"
+  else
+    fail "$profile references missing tests or has the wrong dispatch policy"
+  fi
+  if [[ -e "$dest/.github/CODEOWNERS" || -e "$dest/.github/auto-profiles" ]]; then
+    fail "$profile exported framework-only assets or reviewer assignments"
+  fi
+  if ! cmp -s "$SNAP/README.md" "$dest/README.md" ||
+     ! diff -r "$SNAP/bin" "$dest/bin" >/dev/null ||
+     ! diff -r "$SNAP/docs/auto/playbooks" "$dest/docs/auto/playbooks" >/dev/null; then
+    fail "$profile must ship the shared README, playbooks and runtime"
+  fi
+done
+
+# A brand new project needs setup. A project with its own tests must run them.
+if (cd "$SNAP" && unset TEST_CMD && REPO_ROOT="$PWD" &&
+    source workflow.conf && source .githooks/lib/detect.sh &&
+    { detect_test_cmd || true; } >"$OUT/setup" 2>&1 &&
+    [[ -z "$TEST_CMD" ]] && grep -q TEST_CMD "$OUT/setup"); then
+  pass "empty project asks to configure its own tests"
+else
+  fail "empty project inherits missing maintainer tests or gives no setup guidance"
+fi
+if (cd "$SNAP" && printf 'echo ran > tested\n' > tests/example.sh &&
+    sed 's|^TEST_CMD=.*|TEST_CMD="bash tests/example.sh"|' workflow.conf > configured &&
+    mv configured workflow.conf && REPO_ROOT="$PWD" &&
+    source workflow.conf && source .githooks/lib/detect.sh &&
+    detect_test_cmd && bash -c "$TEST_CMD" && grep -qx ran tested); then
+  pass "consumer test command runs in an exported project"
+else
+  fail "consumer test command was not executed"
 fi
 
 # 2. The reusable workflow is referenced upstream, never hosted in the template.
@@ -81,7 +157,7 @@ fi
 for keep in "bin/setup-hooks" "bin/auto-review-preflight" "src/.gitkeep" "tests/.gitkeep" \
             "workflow.conf" "CLAUDE.md" "AGENTS.md" \
             ".agents/skills/auto/SKILL.md" ".agents/skills/review/SKILL.md" \
-            "docs/auto/playbooks/core.md" "docs/auto/playbooks/review.md" \
+            "docs/auto/profiles.md" "docs/auto/playbooks/core.md" "docs/auto/playbooks/review.md" \
             ".github/codex/prompts/review.md" ".github/codex/schemas/review-result.json"; do
   if [[ -e "$SNAP/$keep" ]]; then
     pass "present in snapshot: $keep"
