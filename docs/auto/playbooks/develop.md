@@ -20,7 +20,14 @@ failing and passing command results, criteria mapping, docs, risk and rollback.
 2. Commit only the failing behavior test first. Demonstrate the intended
    failure. Put the command and assertion in the test commit body, for example
    `Auto-Red: tests/export.sh | FAIL: quoted fields lost`. Implement the smallest
-   passing change. Follow [validation](../validation.md) for replay evidence.
+   passing change. Preflight requires this evidence even on an older base
+   with no replay setting or `TDD_REPLAY=optional`. Keep the named script
+   intact. The verifier replays the original tests and helpers at Green and
+   against the integration tree. Use a fresh Red for each later behavior
+   change. A `refactor` of the same implementation paths may reuse a cycle
+   only while its tests stay green. Reviewers check that the assertions cover
+   the actual changes and the refactor preserves behavior. See
+   [validation](../validation.md) for command and isolation requirements.
    Refactor while green. Preserve the commits for review. For documentation
    check policy, links and formatting.
 3. Update [docs](document.md) and publish or update a single draft via

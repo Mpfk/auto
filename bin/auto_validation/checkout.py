@@ -64,8 +64,18 @@ def prior_tests(base, head, config, errors):
                 errors.append(f"TDD violation: {subject} needs an earlier test-only commit")
             else:
                 red = eligible[-1]
-                pairs.setdefault(red, (tests[red], commit))
-        elif changed and re.match(r"test(?:\(|:|!)", subject):
+                if red not in pairs:
+                    pairs[red] = (set(code), [commit])
+                else:
+                    covered, greens = pairs[red]
+                    if (re.match(r"refactor(?:\(|:|!)", subject) and set(code) <= covered
+                            and git("merge-base", "--is-ancestor", greens[-1], commit,
+                                    check=False).returncode == 0):
+                        greens.append(commit)
+                    else:
+                        errors.append(f"TDD violation: {subject} needs a fresh failing test")
+        elif (changed and re.match(r"test(?:\(|:|!)", subject)
+              and all(in_roots(path, config.get("TEST_DIRS", DEFAULT_TESTS)) for path in paths)):
             tests[commit] = changed
     return tests, pairs
 
@@ -124,7 +134,7 @@ class Checkout:
     def base_file(self, path):
         return git("cat-file", "blob", self.base + ":" + path)
 
-    def execute(self, command):
+    def execute(self, command, test_source=None):
         # A reset alone cannot undo repository settings, hook changes or
         # tool caches. Keep commands and each red/green replay disposable.
         with tempfile.TemporaryDirectory(dir=self.tmp) as scratch:
@@ -134,6 +144,14 @@ class Checkout:
                 str(self.repo), str(work), env=env)
             git("remote", "remove", "origin", cwd=work, env=env)
             git("checkout", "--quiet", "--detach", self.git("rev-parse", "HEAD"), cwd=work, env=env)
+            if test_source:
+                # Restore even delegated helpers from Red, never from the candidate.
+                # Only touch this disposable clone. New tests still run in the full suite.
+                roots = self.config.get("TEST_DIRS", DEFAULT_TESTS).split()
+                paths = [":(literal)" + root.rstrip("/") for root in roots]
+                tracked = git("ls-tree", "-z", test_source, "--", *paths, cwd=work, env=env)
+                original = [":(literal)" + row.partition("\t")[2] for row in tracked.split("\0") if row]
+                git("restore", "--source", test_source, "--worktree", "--", *original, cwd=work, env=env)
             result = subprocess.run(command, cwd=work, env=env, text=True,
                                     errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, timeout=1800)
@@ -144,27 +162,35 @@ class Checkout:
             if path.endswith(".md") and not (path.startswith(("docs/", ".agents/", ".github/", ".claude/"))
                     or path in ("README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md")):
                 errors.append(f"Documentation placement violation: {path}")
-        _, pairs = prior_tests(self.base, self.head, self.config, errors)
-        replay = self.config.get("TDD_REPLAY", "optional")
-        require(replay in ("optional", "required"), "Invalid TDD_REPLAY mode")
-        for red, (tests, green) in pairs.items():
+        tests, pairs = prior_tests(self.base, self.head, self.config, errors)
+        # Older bases may say optional, but an unattended gate always needs proof.
+        require(self.config.get("TDD_REPLAY", "required") in ("optional", "required"),
+                "Invalid TDD_REPLAY mode")
+        for red, (_, greens) in pairs.items():
             body = git("show", "-s", "--format=%B", red)
             trailers = re.findall(r"^Auto-Red: (.+?) \| (.+)$", body, re.M)
-            if not trailers and replay == "required":
+            if not trailers:
                 errors.append(f"TDD: missing Auto-Red command and assertion on {red}")
             for script, assertion in trailers:
                 # Never evaluate arbitrary commit text as shell code.
-                require(script in tests and script.endswith((".sh", ".py")), "TDD trailer must name a changed test script")
+                require(script in tests[red] and script.endswith((".sh", ".py")) and assertion.strip(),
+                        "TDD trailer must name a changed test script and assertion")
+                entry = self.git("ls-tree", "-z", red, "--", ":(literal)" + script)
+                require(entry.startswith(("100644 blob ", "100755 blob ")), "TDD: expected a regular test script")
                 command = ["bash" if script.endswith(".sh") else "python3", "./" + script]
                 self.checkout(red)
                 code, output = self.execute(command)
-                if (code in (0, 126, 127) or assertion not in output or
+                if (code <= 0 or code in (126, 127) or assertion not in output or
                         re.search("command not found|bad interpreter|ModuleNotFoundError", output)):
                     errors.append(f"TDD: {script} did not reproduce the expected red assertion at {red}")
                     continue
-                self.checkout(green)
-                if self.execute(command)[0]:
-                    errors.append(f"TDD: {script} did not turn green at {green}")
+                for revision in dict.fromkeys([*greens, self.integration]):
+                    if self.git("ls-tree", "-z", revision, "--", ":(literal)" + script) != entry:
+                        errors.append(f"TDD: test suite removed or replaced {script} at {revision}")
+                        continue
+                    self.checkout(revision)
+                    if self.execute(command, test_source=red)[0]:
+                        errors.append(f"TDD: {script} did not turn green at {revision}")
         if pairs:
             self.checkout(self.integration)
 
