@@ -19,7 +19,11 @@ class Unavailable(ValueError):
 
 
 class FailedRun(ValueError):
-    """GitHub reports a failed validation attempt on this revision."""
+    """A failed workflow run, possibly unrelated to this request."""
+
+    def __init__(self, message, *, matches_request):
+        super().__init__(message)
+        self.matches_request = matches_request
 
 
 class Actions:
@@ -133,8 +137,10 @@ class Actions:
         require(len(candidates) == 1, "Ambiguous Actions intent. Inspect unexpanded runs before retrying.")
         run = candidates[0]
         if run["status"] == "completed" and run["conclusion"] == "startup_failure":
+            # A shared actor can dispatch other PRs against this base too.
             raise FailedRun(f"Possible Actions run {run['id']} attempt {run['run_attempt']} reported "
-                            "startup_failure without a request ID. Inspect the intent. Do not redispatch.")
+                            "startup_failure without a request ID. Inspect the intent. Do not redispatch.",
+                            matches_request=False)
         raise ValueError("Ambiguous Actions intent. A run without the request ID cannot prove coverage.")
 
     def lookup(self):
@@ -151,7 +157,8 @@ class Actions:
         run_id, attempt = run["id"], run["run_attempt"]
         require(run["status"] == "completed", f"Waiting for Actions run {run_id} attempt {attempt}")
         if run["conclusion"] in ("failure", "startup_failure", "timed_out"):
-            raise FailedRun(f"Actions run {run_id} attempt {attempt} reported {run['conclusion']}. Diagnose before retry.")
+            raise FailedRun(f"Actions run {run_id} attempt {attempt} reported {run['conclusion']}. "
+                            "Diagnose before retry.", matches_request=True)
         require(run["conclusion"] == "success", f"Actions run {run_id} concluded {run['conclusion']}. Inspect before retry.")
         root = f"/actions/runs/{run_id}"
         jobs = self.rows(root + f"/attempts/{attempt}/jobs", "jobs")

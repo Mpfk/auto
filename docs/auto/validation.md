@@ -107,7 +107,9 @@ The verifier checks the open same-repository PR and trusted workflow, searches f
 A startup failure can leave the run title as `Auto validation`. Auto checks the
 workflow, repository, branch and base, then compares the actor and creation
 time with the PR intent. A unique compatible startup failure blocks with a
-possible run ID. Multiple candidates, a missing actor or an unrelated time
+possible run ID and leaves the outcome pending. Several PRs can share the
+same actor and base. Only an exact request match can establish a failure
+for this PR. Multiple candidates, a missing actor or an unrelated time
 remain ambiguous. An unexpanded title can never supply evidence. Inspect
 the original attempt, jobs and artifacts before any authorized recovery.
 Keep the PR in draft. Do not remove the intent or submit another event to

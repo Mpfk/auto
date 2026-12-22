@@ -216,7 +216,8 @@ class Validation:
             except Unavailable as error:
                 result["availability"]["github-actions"] = str(error)
             except FailedRun as error:
-                result["overall"] = "FAIL"
+                if error.matches_request:
+                    result["overall"] = "FAIL"
                 result["errors"].append(str(error))
                 return
             else:
