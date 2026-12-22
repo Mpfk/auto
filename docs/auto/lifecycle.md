@@ -143,8 +143,8 @@ verified merge, closed issue and completed cleanup finish the child.
    the snapshot is its ancestor using a comparison of exact revisions.
    Auto fetches the pinned target and repeats integration validation against
    it. A changed or divergent ref, incomplete host evidence or failed
-   validation stops submission. Required Actions validation that cannot
-   authorize the live revision must wait for the host snapshot to catch up.
+   validation stops submission. If a required external check cannot verify
+   the live revision, wait for the host snapshot to catch up.
    If GitHub reports `BEHIND`, follow the protected-update procedure below.
    Auto preserves branch protection and queue requirements.
 6. **Complete.** Verify the merged PR and resulting commit on the intended

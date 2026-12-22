@@ -25,8 +25,9 @@ or a precise description of pending work with owner and next safe action.
    Require host confirmation of each start. Workers never delegate recursively.
 4. [Develop](develop.md), [document](document.md) and [review](review.md).
    Fix failures, rerun affected checks and refresh review on every new head.
-   GitHub Actions are optional. Apply the [validation rules](../validation.md)
-   even when Actions are unavailable.
+   Apply the [validation rules](../validation.md) locally or in an approved
+   workspace. Keep missing coverage in draft. Only GitHub Native adds hosted
+   workflows. Verify all required external checks separately.
 5. [Merge](merge.md) each passing PR in turn. Recheck remaining PRs against
    the updated target. Verify cleanup and run combined acceptance before closing
    the parent. Record a failed outcome and schedule a linked repair if needed.

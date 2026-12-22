@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Agent Native validates in local and hosted workspaces without GitHub Actions.
+  GitHub Native retains the reusable PR checks and hosted Copilot setup.
+- Retired the `on-demand` template, dispatch workflow, artifact reader and
+  Actions validation runner. [Migrate explicit runner policies](docs/auto/UPGRADING.md#retiring-on-demand-validation)
+  before upgrading. Existing repository protections still apply.
+
 ## [0.4.0] - 2026-09-18
 
 ### Added

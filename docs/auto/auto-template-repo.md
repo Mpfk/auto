@@ -9,8 +9,7 @@ does not publish a template or migrate any project.
 ## Start a project
 
 1. Choose the [workflow profile](profiles.md). The new default is `agent`.
-   Use `on-demand` for optional hosted validation or `github-native` for
-   automatic PR checks and Copilot setup.
+   Use `github-native` for automatic PR checks and Copilot setup.
 2. Create the repository from the intended snapshot. Read the README and
    [shared workflow](playbooks/core.md). Set up authorized GitHub access
    and project reviewers. Run `bin/setup-hooks` in each clone and worktree.
@@ -21,7 +20,7 @@ does not publish a template or migrate any project.
 
 ## The first project PR
 
-All three profiles reserve `tests/run.sh` for your project. Start with a real
+Both profiles reserve `tests/run.sh` for your project. Start with a real
 failing test and a nonempty `tests/run.sh` that runs your full suite. For
 example, a first test in `tests/value.sh` might check a command's output.
 Your suite can start with a single line.
@@ -57,5 +56,5 @@ prompt and schema assets do not activate a workflow.
 The project owns the snapshot. Keep local documentation, configuration and
 customizations when adopting a reviewed update. Only GitHub-native callers
 tracking `@v1` receive compatible upstream PR-check logic when the major tag
-moves. The on-demand workflow, local checks and other files remain snapshots.
+moves. Local checks and other files remain snapshots.
 See [file ownership](file-buckets.md) and [upgrading](UPGRADING.md).

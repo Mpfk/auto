@@ -4,8 +4,8 @@ Release, tag movement and template publication each require authorization.
 A framework merge does not authorize them. Publish the immutable release tag
 first. Move the **floating major tag** only for a compatible release.
 Existing `@v1` callers receive reusable PR-check updates when `v1` moves.
-The default and on-demand profiles have no such caller. Their files and
-validation rules remain snapshots until explicitly upgraded.
+The default agent profile has no such caller. Its files and validation
+rules remain snapshots until explicitly upgraded.
 
 ## Version format
 

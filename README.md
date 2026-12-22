@@ -7,25 +7,27 @@ Any agent with Git, a test environment and GitHub access can follow this process
 
 ## Tenets
 
-**1. Stay within the request.** Start an authorized fix or feature directly. Respect a draft limit. Advice and planning stay read-only. Releases, deployments and settings need their own authority.
+**1. Keep agents independent of GitHub Actions.** Auto and Auto Developer run required checks locally or in an approved workspace. Only the GitHub Native profile installs hosted workflows. Every profile honors the repository's merge requirements.
 
-**2. Define success on an issue.** Search first. Record the problem, research, assumptions, acceptance criteria and checks. Escalate only unresolved decisions that materially affect the result.
+**2. Stay within the request.** Start an authorized fix or feature directly. Respect a draft limit. Advice and planning stay read-only. Releases, deployments and settings need their own authority.
 
-**3. Make each change traceable.** Use a linked issue, `issue/{number}` branch and draft PR per implementation. Record host-assigned branches. Use Conventional Commits and keep the default branch protected.
+**3. Define success on an issue.** Search first. Record the problem, research, assumptions, acceptance criteria and checks. Escalate only unresolved decisions that materially affect the result.
 
-**4. Demonstrate the behavior first.** Commit a test that fails for the intended reason. Make it pass, then refactor. Preserve both results. Check format, links and policy for documentation changes.
+**4. Make each change traceable.** Use a linked issue, `issue/{number}` branch and draft PR per implementation. Record host-assigned branches. Use Conventional Commits and keep the default branch protected.
 
-**5. Document what ships.** Update the relevant user, API, setup or design docs. Connect each criterion to evidence in the PR.
+**5. Demonstrate the behavior first.** Commit a test that fails for the intended reason. Make it pass, then refactor. Preserve both results. Check format, links and policy for documentation changes.
 
-**6. Honor the project's own tenets.** Turn them into tests or comparisons. For a lowest-cost goal, compare viable options at the same workload and review the assumptions.
+**6. Document what ships.** Update the relevant user, API, setup or design docs. Connect each criterion to evidence in the PR.
 
-**7. Maintain quality everywhere.** Choose coverage by risk. Require a different agent session or qualified human to review the latest commit. Keep external approvals and checks in force.
+**7. Honor the project's own tenets.** Turn them into tests or comparisons. For a lowest-cost goal, compare viable options at the same workload and review the assumptions.
 
-**8. Parallelize independent changes.** Assign each writer a separate issue, branch and workspace. Serialize overlapping work and merges to one target. Merge each ready change and recheck the rest.
+**8. Maintain quality everywhere.** Choose coverage by risk. Require a different agent session or qualified human to review the latest commit. Keep external approvals and checks in force.
 
-**9. Verify completion and clean up.** Confirm the merged PR and closed issue. Remove only unchanged, task-owned branches and clean, idle worktrees. Check the combined result before closing a parent.
+**9. Parallelize independent changes.** Assign each writer a separate issue, branch and workspace. Serialize overlapping work and merges to one target. Merge each ready change and recheck the rest.
 
-**10. Find, repair and verify defects.** Fix blockers before merge. Link one ticket for each distinct finding. Assign authorized repairs to a fresh worker and verify independently. Keep sensitive details private.
+**10. Verify completion and clean up.** Confirm the merged PR and closed issue. Remove only unchanged, task-owned branches and clean, idle worktrees. Check the combined result before closing a parent.
+
+**11. Find, repair and verify defects.** Fix blockers before merge. Link one ticket for each distinct finding. Assign authorized repairs to a fresh worker and verify independently. Keep sensitive details private.
 
 ## The full workflow
 
@@ -37,7 +39,13 @@ flowchart TD
     C -->|Larger request| E["Parent and child issues<br/>Isolated parallel branches"]
     D --> F["Red → Green → Refactor<br/>Update docs and draft PR"]
     E --> F
-    F --> G["Run required checks<br/>Independent PR review"]
+    F --> W["Reuse verified results<br/>Run missing checks locally or in a workspace"]
+    W -->|Missing capability| P["Prepare a capable environment<br/>or keep the PR in draft"]
+    P -->|Resume| W
+    W -->|Failed| R
+    W -->|Passed| G["Independent review<br/>Verify required repository checks"]
+    F -. GitHub Native only .-> N["Hosted PR checks"]
+    N --> G
     G -->|Blocker| R["Repair and retest"]
     R --> F
     G -->|Passed| H["Gate 2 · Latest commit<br/>Approvals and protections"]
@@ -80,17 +88,17 @@ ends with the requested work and creates no issues.
 
 ## Validation and GitHub Actions
 
-Automatic validation reuses verifiable results and runs missing checks in the
-available workspace. Only an eligible missing check can trigger a configured
-Actions fallback. Test failures block progress. A check pinned to a GitHub App
-still requires that App. See [validation](docs/auto/validation.md) and
+Agent Native runs without GitHub Actions. Auto reuses verified results and
+runs only missing checks locally or in an approved workspace. If a tool is
+missing, prepare a capable environment within the project's permissions.
+Keep the PR in draft until every required check passes. A check pinned to a
+GitHub App still requires that App. See [validation](docs/auto/validation.md) and
 [workflow profiles](docs/auto/profiles.md).
 
 | New project profile | What starts on GitHub |
 | --- | --- |
-| `agent` (default) | No Auto workflows |
-| `on-demand` | Only explicitly dispatched validation |
-| `github-native` | Hosted PR checks and Copilot setup |
+| Agent Native · `agent` (default) | No Auto workflows |
+| GitHub Native · `github-native` | Hosted PR checks and Copilot setup |
 
 The [framework](https://github.com/Mpfk/auto) builds snapshots for the
 [template](https://github.com/Mpfk/auto-template). Check the published snapshot

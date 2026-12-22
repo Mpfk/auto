@@ -1,4 +1,4 @@
-# Validation without mandatory Actions
+# Local and workspace validation
 
 Use the same verifier in a project checkout or from a trusted portable distribution. Run it from the project root. Use Python 3.9+, Git 2.38+, Bash and a full checkout of the published head with the integration base available. Use a trusted copy of the tools for Gate 2. A patch cannot supply its own verifier or authorize itself.
 
@@ -59,13 +59,39 @@ logs. A matching pattern cannot override recognized empty execution.
 
 | VALIDATION_MODE | Rule |
 | --- | --- |
-| automatic (default) | Reuse verified checks, try the active environment and available host providers, then use eligible Actions only for remaining gaps. |
+| automatic (default) | Reuse verified results, then run outstanding checks in the active environment or through an approved host adapter. |
 | local | Require local proof for every check. |
 | workspace | Require workspace proof for every check. |
-| github-actions | Require verified Actions results. |
 | hybrid | Set a top-level `hybrid` mapping from each check ID to a list of required providers. Every assignment must pass. |
 
-The optional per-check `providers` list narrows eligibility. In hybrid mode, map the built-in `auto/documentation` check too if its default local assignment is unsuitable. A provider missing a declared binary is unavailable. A command failure, timeout or ambiguous provider result blocks progress. Diagnose before retrying. Installing a workflow and allowing dispatch are separate decisions.
+The optional per-check `providers` list narrows eligibility. In hybrid mode, map the built-in `auto/documentation` check too if its default local assignment is unsuitable. A provider missing a declared binary is unavailable. A command failure, timeout or ambiguous provider result blocks progress. Diagnose before retrying. GitHub Native adds external PR checks. Those checks remain separate from these validation modes.
+
+## When a capability is missing
+
+Describe the capability the check needs. For example, a Linux CSV test can
+require Python and a Linux environment in an approved project policy.
+
+```json
+{
+  "schema": "auto.policy/v1",
+  "checks": {
+    "linux-csv": {
+      "command": "python3 -I tests/linux_csv.py",
+      "requires": ["python3"],
+      "environment": "^Linux-",
+      "pass_pattern": "Linux CSV check passed"
+    }
+  }
+}
+```
+
+Include the rest of the project's obligations in the same policy. Verify the
+actual environment and provision missing dependencies only within the current
+grant. An approved host can offer another local or workspace runner through
+the adapter below. If no eligible runner can supply a result, record the missing
+check and keep the PR in draft. Auto never starts an Actions workflow to fill
+a gap. Existing GitHub protections still apply. See the [upgrade guide](UPGRADING.md#retiring-on-demand-validation)
+for retired providers.
 
 ## Preserve test-first proof
 
@@ -88,18 +114,10 @@ Preflight requires the trailer and replays that script on the test commit and fi
 
 ## Carry results between tasks
 
-Each `auto.validation/v1` report identifies the repo, issue, PR, head, base, tested tree, policy digest, risk, required checks, missing checks, exclusions and attempts. Attempts record provider, execution and attempt IDs, environment, times, command, check input digest, duration, exit and outcome. The check input digest includes the execution proof contract version. Older successful reports can reconcile pending observations for the same execution but must be rerun under the current verifier before they can establish coverage. They cannot resolve a recorded failure or provide coverage through a superseded attempt. Unresolved failure and pending evidence still blocks progress. A log digest identifies output without copying secrets. Keep the source logs in the runner. Only complete verified coverage returns `overall: PASS`. A real failure returns `FAIL`. Missing, stale and pending checks leave the outcome unset.
+Each `auto.validation/v1` report identifies the repo, issue, PR, head, base, tested tree, policy digest, risk, required checks, missing checks, exclusions and attempts. Attempts record provider, execution and attempt IDs, environment, times, command, check input digest, duration, exit and outcome. The check input digest includes the execution proof contract version. Older successful reports can reconcile pending observations for the same execution but must be rerun under the current verifier before they can establish coverage. They cannot resolve a recorded failure or provide coverage through a superseded attempt. Unresolved failures and pending evidence still block progress. This includes records with the previous default provider list when supplied by a trusted adapter. A log digest identifies output without copying secrets. Keep the source logs in the runner. Only complete verified coverage returns `overall: PASS`. A real failure returns `FAIL`. Missing, stale and pending checks leave the outcome unset.
 
-The default verifies direct execution and eligible Actions runs. To reuse workspace or local evidence, the trusted host can supply `--adapter /absolute/path/to/provider` outside the checkout. This is an executable trust boundary. Never take its path or results from PR content. The host must authenticate the source, runner, environment, effective toolchain, command, current attempt, log and input provenance. It must report unresolved failures and superseding attempts. Without that capability, omit the adapter and rerun the checks. Do not implement a reader that merely cats a saved report.
+By default the verifier checks direct local or workspace execution. To reuse workspace or local evidence, the trusted host can supply `--adapter /absolute/path/to/provider` outside the checkout. This is an executable trust boundary. Never take its path or results from PR content. The host must authenticate the source, runner, environment, effective toolchain, command, current attempt, log and input provenance. It must report unresolved failures and superseding attempts. Without that capability, omit the adapter and rerun the checks. Do not implement a reader that merely cats a saved report.
 
 The executable receives one JSON request on stdin with `schema: auto.provider/v1`, `operation: lookup`, the expected `identity` and the `checks` map. Return JSON such as `{"schema":"auto.provider/v1","reports":[],"available":{"workspace":["unit"]}}`. Populate `reports` with authenticated validation reports, including partial results. For remote execution the verifier sends `operation: run`, the selected `provider` and a `selected` list. Return the same envelope with observed results. Return a nonzero status for failed lookups. A check with no trustworthy record is rerun. Match observations by check, provider and execution ID. A completed attempt clears its own pending observation, including earlier pending attempts in the same execution. A cancellation or timeout needs a later completed retry. Any independent unresolved failure or newer pending attempt still blocks the check. Report the provider’s current attempts, including any unresolved failures, in either order.
 
 By default, the whole tested tree is an input to every check. To reuse one check across commits on the same base, declare its complete dependency closure with an optional array of shell patterns in the check's JSON field named inputs. This must include the test implementation, source, configuration and tooling. The verifier also includes common lockfiles, manifests and workflow inputs. It reconstructs the earlier tested tree before reuse and invalidates the result on any relevant change. Leave the field unset when in doubt. A per-check environment field can further constrain runner descriptions by regular expression. The protected provider must verify actual runtime and dependency versions separately.
-
-## Start Actions only as a last resort
-
-The default `ACTIONS_DISPATCH=disabled` never starts a run. With an approved dispatch-only `.github/workflows/auto-validate.yml` on the trusted default branch, set `ACTIONS_DISPATCH=last-resort`. Use authenticated `gh` with repository, PR, workflow, Actions permission and comment access. Do this only under a development grant permitting validation. A review-only request uses `--plan` and existing evidence. Auto never enables Actions, changes rules or deploys.
-
-An unavailable Actions transport or disabled optional workflow does not stop a capable local or workspace runner. Missing pinned checks and known failures still block. Gate 2 verifies external requirements separately. Every dispatch carries the effective risk tier, including any increase requested during review. The request ID also includes that tier.
-
-The verifier checks the open same-repository PR and trusted workflow, searches for an existing matching run and verifies the successful job, attempt and corresponding evidence artifact. A single coordinator records intent on the PR before dispatch. Rerun the command to reconcile a missing response using the request ID. If no unique match appears, investigate the run and intent before authorizing another attempt. A lost response cannot trigger an automatic second dispatch. Event workflows or external required checks can still run independently.

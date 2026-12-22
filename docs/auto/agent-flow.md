@@ -48,7 +48,7 @@ adapters, evidence identity, mode selection, unavailable checks and retry rules.
   --expected-head "$HEAD_SHA" --repo "$REPO" --issue "$ISSUE" --pr "$PR"
 ```
 
-When GitHub Actions are unavailable, use eligible local or workspace coverage.
+Use local or workspace coverage. Agent validation never dispatches Actions.
 Missing protected checks remain blockers. Neither a successful local command
 nor a green workflow alone proves coverage. On resume, rederive scope and
 required checks, verify reusable attempts and rerun gaps. Repeat independent

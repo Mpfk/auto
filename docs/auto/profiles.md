@@ -1,75 +1,44 @@
 # Workflow profiles
 
-Choose a profile when building a **new** project. An active agent owns issue
-links, labels, branch creation, test-first commits, draft PRs, review, merge
-verification and cleanup in all three. If the agent stops, resume it from the
-GitHub records. A label change alone does not start a worker.
+Both profiles use the same issue, branch, test-first development, documentation,
+independent review, merge and cleanup process. An active agent drives the work.
+If it stops, another agent can resume from the GitHub records.
 
-| Profile | Workflows installed | When GitHub Actions runs |
+| Profile | Installed workflows | Execution |
 | --- | --- | --- |
-| `agent` (default) | None | Zero Auto runs, including on issues, comments, pushes, PRs and cleanup |
-| `on-demand` | `auto-validate.yml` | Explicit workflow dispatch for an eligible validation gap |
-| `github-native` | `pr-checks.yml` and `copilot-setup-steps.yml` | PRs into `main`, edits to hosted setup, and hosted or manual setup invocations |
+| Agent Native · `agent` (default) | None | Local or workspace checks. Zero Auto workflow runs. |
+| GitHub Native · `github-native` | `pr-checks.yml` and `copilot-setup-steps.yml` | Adds hosted PR checks and Copilot setup to the shared process. |
 
-Validation policy decides **what** must run. A profile determines which
-workflows GitHub can start. Changing the policy alone cannot turn off existing
-event triggers, required checks, unrelated CI or hosted-agent requirements.
+## Choose where checks run
+
+Use Agent Native for a checkout or Cloud workspace that can run your suite.
+List the required platforms and tools in the [validation policy](validation.md).
+Auto verifies current results before rerunning missing or unverifiable checks.
+It can use an approved host adapter for another capable workspace. If coverage
+is incomplete, keep the draft and record the missing capability. Agent validation
+does not start workflows, poll runs or download artifacts.
+
+Choose GitHub Native for automatic PR checks or hosted Copilot setup. GitHub
+runs those workflows on their configured events. Both profiles preserve
+project-owned CI, required checks, approvals and merge protections.
+For an older dispatch-enabled project, follow the [upgrade guide](UPGRADING.md#retiring-on-demand-validation).
 
 ## Preview a snapshot
 
-Run these commands from a trusted checkout of the
-[Auto framework](https://github.com/Mpfk/auto). They export the committed tree
-at `HEAD`. Pass `--ref` to preview another reviewed release. The publisher
-requires a new or empty destination and never ships in the snapshot.
+Run the publisher in a trusted [Auto checkout](https://github.com/Mpfk/auto).
+It exports committed files at `HEAD` into a new or empty directory. Use
+`--ref` to inspect another reviewed revision. The publisher stays out of the snapshot.
 
 ```sh
 preview="$(mktemp -d)"
 bin/publish-template --out "$preview/agent"
-bin/publish-template --profile on-demand --out "$preview/dispatch"
 bin/publish-template --profile github-native --out "$preview/native"
 ```
 
-Every profile retains the README, shared playbooks, hooks and runtime. The
-framework's tests, personal reviewer assignments and release tools stay out of
-new projects. Configure your own reviewers. Every new snapshot selects
-`tests/run.sh` in the base configuration. Add that file with your real tests in
-the first project PR. Missing, empty and failing suites block delivery in
-every profile. See the [first project PR guide](https://github.com/Mpfk/auto/blob/main/docs/auto/auto-template-repo.md#the-first-project-pr).
-
-## On-demand validation
-
-The dispatch-only profile sets `ACTIONS_DISPATCH=last-resort`. Install the
-reviewed workflow, `.github/auto/dispatch.py` and `bin/auto-validate` together
-on the default branch. The two other profiles disable dispatch. Keep the PR in
-draft if the selected provider is unavailable and the required checks cannot
-run elsewhere. Never start a run to work around a test failure.
-
-1. Verify existing evidence and join any matching run. Use a capable local or
-   cloud workspace first under automatic policy. Check that Actions, the
-   workflow, permissions, image and runner can cover the outstanding work.
-2. Record one dispatch intent. Dispatch `auto-validate.yml` on the default
-   branch with `pr`, `head`, `base`, `policy`, `risk`, `request_id` and a JSON `checks`
-   list of outstanding IDs. The request ID identifies the repository, PR,
-   revision, base, policy, effective risk and workflow. The trusted verifier
-   honors a higher risk floor. Recover a lost response by finding
-   `Auto validation <request_id>`. If the match is ambiguous, wait and recheck.
-3. The trusted workflow checks an open same-repository PR against GitHub before
-   and after execution. It requires both the dispatch commit and current target
-   commit to equal the expected base. It rejects forks and other target branches.
-   The isolated verifier runs against the exact PR head with its full history.
-4. Verify the authenticated run, attempt and `validate` job and inspect
-   `evidence.json` in `auto-validation-<request_id>-<attempt>`. A successful
-   dispatch, matching run name or uploaded report alone cannot prove coverage.
-   Verify all required checks, inputs, actual tested tree and outstanding
-   failures. Refresh after any change to the head, target, policy or review.
-
-The example uses a pinned Python 3.12 Debian image with Git and Bash, read-only
-mounts and no network or GitHub credentials inside the test container. For
-other toolchains, build and review an image with the needed dependencies and
-pin its digest in the trusted dispatcher. Verify that it supports the selected
-checks before enabling dispatch. The workflow runs on GitHub-hosted Linux and
-has read access to contents and PR metadata. Review changes to the workflow,
-dispatcher and verifier as changes to trusted policy.
+Each profile includes the README, playbooks, hooks and runtime. Configure
+your own reviewers. Provide a real `tests/run.sh` in the first project PR.
+Missing, empty and failing suites block delivery. See the
+[first project PR guide](https://github.com/Mpfk/auto/blob/main/docs/auto/auto-template-repo.md#the-first-project-pr).
 
 ## GitHub-native checks
 
