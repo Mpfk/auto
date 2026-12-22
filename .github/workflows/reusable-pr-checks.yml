@@ -1,4 +1,4 @@
-name: Reusable PR Checks
+name: PR Checks
 # Reusable workflow holding Auto's real CI logic: test suite, Conventional
 # Commits validation, and the branch/issue policy gate.
 #
@@ -18,9 +18,11 @@ name: Reusable PR Checks
 #         issues: read
 #         pull-requests: read
 #
-# This repo dogfoods the same pattern via pr-checks.yml, which calls this file
-# with a local `./` reference.
+# Auto runs these jobs directly on PRs into main, preserving the protected
+# check contexts policy, test and check-commits (including docs-only PRs).
 on:
+  pull_request:
+    branches: [main]
   workflow_call:
 
 permissions:

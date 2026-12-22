@@ -53,6 +53,13 @@ pre-commit hook blocks commits to `main`. So the version-bump commit
 like any other change — it is **not** committed directly to `main`. Only the
 tagging steps run on `main`, after that release PR has merged.
 
+Auto runs `reusable-pr-checks.yml` directly on PRs into `main`. Before
+a protected release merge, verify that the current head reports `policy`,
+`test` and `check-commits` from the required GitHub Actions app and satisfies
+independent approval through normal protection. The standard consumer
+`@v1` caller continues to report these contexts with the `checks / ` prefix.
+See [workflow profiles](profiles.md) for live protection verification.
+
 ### 1. Determine the new version
 
 Decide the new `MAJOR.MINOR.PATCH` version according to the rules above. The
