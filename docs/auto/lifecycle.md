@@ -150,6 +150,26 @@ worktree path and GitHub identity. The first call can confirm a merge and
 report pending cleanup. The next call reconciles the completed merge
 without repeating it. A missing original record requires a handoff.
 
+Before merge, checkout verification creates an opaque task-specific owner
+token in the common Git directory under `auto-cleanup/`. Linked worktrees
+share this evidence, including the coordinator checkout used for removal.
+The record covers the repository, target, issue, parent, PR, reviewed head,
+branch and reserved worktree. It also applies to tasks without a separate
+worktree. Preserve the common Git directory through cleanup and retries.
+A new clone, even at the same absolute path, has no original owner record.
+Missing, malformed or mismatched ownership evidence leaves cleanup pending
+before any local or remote deletion. Bind the token to the trusted task record before merging to distinguish
+independently prepared clones. Keep the token and task binding in the
+trusted record without exposing private paths.
+
+If the original checkout is temporarily unavailable, restore access to it
+and resume from its coordinator checkout. Interrupted cleanup can be retried
+with the same owner record, including after the remote branch has already
+been removed. For legacy merged tasks without owner evidence, keep cleanup
+pending and reconcile independently with the original owner and coordinator.
+Do not manufacture a record after merge or copy one into a new clone to
+establish ownership.
+
 Check for other PRs, protection, branch reuse, local commits, locks and
 untracked or ignored files. Delete the remote branch only with an exact
 Git lease on the reviewed head. Remove only the released temporary worktree

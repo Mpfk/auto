@@ -485,11 +485,14 @@ class LocalCleanup(unittest.TestCase):
         git('worktree', 'add', '-q', '-b', 'issue/7', 'task')
         git('push', '-q', 'origin', 'issue/7')
         self.host = Host()
-        self.host.pr.update(merged=True, state='closed', merge_commit_sha=RESULT)
         self.host.pr['head']['sha'] = self.head
         self.host.branches['issue/7']['commit']['sha'] = self.head
         self.scope = dict(repo=REPO, issue=7, cleanup=True, released=True, target='main',
                           worktree=str(Path('task').resolve()))
+        os.chdir('task')
+        auto.verify_checkout(self.scope, self.host.pr)
+        os.chdir('..')
+        self.host.pr.update(merged=True, state='closed', merge_commit_sha=RESULT)
 
     def clean(self):
         with patch.object(auto, 'verify_origin'):
