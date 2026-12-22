@@ -43,8 +43,10 @@ def parser(action):
 
 
 def check_options(args):
-    require(not args.repo or re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo), "Invalid repository slug")
-    require(not args.pr or args.pr > 0, "Invalid PR")
+    if args.repo:
+        require(re.fullmatch(r"[\w-]+/[\w.-]+", args.repo) and args.repo.split("/")[1] not in (".", ".."),
+                "Invalid repository slug")
+    require(args.pr is None or args.pr > 0, "Invalid PR")
     require(re.fullmatch(r"[\w.-]+", args.provider), "Invalid reviewer ID")
     require((args.runner == "github-actions") == args.only_actions, "Only the Actions workflow may use this runner")
     if args.only_actions:

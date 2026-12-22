@@ -6,7 +6,7 @@ import re
 import subprocess
 from urllib.parse import unquote, urlsplit
 
-from .policy import DEFAULT_SOURCES, DEFAULT_TESTS, in_roots, require, settings
+from .policy import DEFAULT_SOURCES, DEFAULT_TESTS, digest, in_roots, matches, require, settings
 
 
 def git(*args, cwd=None, env=None, input=None, check=True):
@@ -148,7 +148,8 @@ class Checkout:
                 command = ["bash" if script.endswith(".sh") else "python3", "./" + script]
                 self.checkout(red)
                 code, output = self.execute(command)
-                if code in (0, 126, 127) or assertion not in output:
+                if (code in (0, 126, 127) or assertion not in output or
+                        re.search("command not found|bad interpreter|ModuleNotFoundError", output)):
                     errors.append(f"TDD: {script} did not reproduce the expected red assertion at {red}")
                     continue
                 self.checkout(green)
@@ -156,6 +157,31 @@ class Checkout:
                     errors.append(f"TDD: {script} did not turn green at {green}")
         if pairs:
             self.checkout(self.integration)
+
+    def inputs(self, patterns):
+        if not patterns:
+            return self.tree
+        shared = ["*.lock", "*.lockb", "*-lock.json", "*lock.yaml", "*go.sum", "*package.json",
+                  "*pyproject.toml", "*requirements*.txt", "workflow.conf", ".githooks/*", ".github/workflows/*"]
+        listing = self.git("ls-tree", "-rz", self.tree)
+        selected = []
+        found = False
+        for row in listing.rstrip("\0").split("\0"):
+            if not row:
+                continue
+            path = row.partition("\t")[2]
+            direct = matches(path, patterns)
+            if direct or matches(path, shared):
+                selected.append(row)
+            found |= direct
+        # A missing scope means the dependencies are unknown.
+        return digest(selected) if found else self.tree
+
+    def confirms_previous_tree(self, head, tree):
+        if not (isinstance(head, str) and re.fullmatch("[a-f0-9]{40}", head)):
+            return False
+        result = git("merge-tree", "--write-tree", self.base, head, cwd=self.repo, env=self.env, check=False)
+        return result.returncode == 0 and result.stdout.strip() == tree
 
     def docs(self):
         problems = []

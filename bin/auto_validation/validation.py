@@ -63,9 +63,13 @@ class Validation:
                 k in self.checks and "github-actions" in self.checks[k]["providers"] for k in subset),
                 "Invalid Actions check selection")
             self.checks = {k: self.checks[k] for k in subset}
+        self.scoped = set()
         for name, spec in self.checks.items():
-            # Whole tree by default. Unknown dependencies never allow cross-tree reuse.
-            spec["inputs"] = digest([name, spec, repo.tree, repo.base, policy["policy"]])
+            # Only approved, explicit scopes may narrow the default whole-tree key.
+            inputs = repo.inputs(spec.get("inputs"))
+            if inputs != repo.tree:
+                self.scoped.add(name)
+            spec["inputs"] = digest([name, spec, inputs, repo.base, policy["policy"]])
         result.update(self.identity, issue=args.issue, required=sorted(self.checks), attempts=[], reused=[],
                       missing=sorted(self.checks), availability={}, coverage="incomplete")
         self.found = {}
@@ -76,7 +80,13 @@ class Validation:
 
     def accept(self, reports):
         for report in reports:
-            if not isinstance(report, dict) or any(report.get(k) != v for k, v in self.identity.items()):
+            if not isinstance(report, dict):
+                continue
+            different = {k for k, v in self.identity.items() if report.get(k) != v}
+            if str(report.get("repo")).lower() == str(self.identity["repo"]).lower():
+                different.discard("repo")
+            if different and (different != {"head", "tested_tree"} or not self.scoped
+                              or not self.repo.confirms_previous_tree(report.get("head"), report.get("tested_tree"))):
                 continue
             for attempt in report.get("attempts", []):
                 if not isinstance(attempt, dict):
@@ -86,6 +96,8 @@ class Validation:
                     if not isinstance(check, dict):
                         continue
                     key = check.get("check")
+                    if different and key not in self.scoped:
+                        continue
                     spec = self.checks.get(key)
                     if not (spec and provider in spec["providers"] and check.get("command") == spec["command"]
                             and check.get("inputs") == spec["inputs"]):
@@ -94,6 +106,11 @@ class Validation:
                         self.pending.add(key)
                         continue
                     if not completed(check, attempt):
+                        if attempt.get("outcome") == "FAIL" or check.get("result") == "FAIL":
+                            self.result["errors"].append(f"Unresolved {key} failure. Reconcile with {provider}.")
+                            self.result["overall"] = "FAIL"
+                        continue
+                    if check["result"] == "PASS" and not re.search(spec.get("environment", ""), attempt["environment"]):
                         continue
                     previous = self.found.get((key, provider))
                     if previous:
@@ -121,6 +138,10 @@ class Validation:
         return set(self.result["missing"]) - self.pending
 
     def run_one(self, name, check):
+        environment = f"{platform.system()}-{platform.machine()} Python {platform.python_version()}"
+        if not re.search(check.get("environment", ""), environment):
+            self.result["availability"][name] = f"Unsupported environment {environment}"
+            return
         missing = [tool for tool in check.get("requires", []) if not shutil.which(tool)]
         if missing:
             self.result["availability"][name] = f"Missing runtime {', '.join(missing)} on {self.args.runner}"
@@ -133,7 +154,7 @@ class Validation:
         else:
             self.repo.checkout(self.repo.integration)
             code, output = self.repo.execute(["bash", "-eo", "pipefail", "-c", check["command"]])
-        if code == 0 and (re.search(r"(?im)^\s*(?:0 tests? (?:executed|ran)|no tests? (?:ran|found))", output)
+        if code == 0 and (re.search(r"(?im)^\s*(?:0 passing|# tests 0|[1-9][0-9]* skipped|0 tests? (?:executed|ran)|no tests? (?:ran|found))", output)
                           or ("pass_pattern" in check and not re.search(check["pass_pattern"], output))):
             self.result["errors"].append(f"{name}: no passing execution proof. Inspect skipped tests.")
             return
@@ -145,7 +166,7 @@ class Validation:
         execution = dict(check=name, command=check["command"], inputs=check["inputs"], result=outcome,
                          exit=code, duration_ms=int((time.monotonic()-start)*1000), log="sha256:" + digest(output))
         attempt = dict(id=run_id, number=number, runner=provider, provider=provider, started_at=started,
-                       environment=f"{platform.system()}-{platform.machine()} Python {platform.python_version()}",
+                       environment=environment,
                        finished_at=now(), executed=[execution], skipped=[], outcome=outcome)
         self.found[(name, provider)] = attempt
 
@@ -157,7 +178,8 @@ class Validation:
         if args.adapter:
             remote = host(args.adapter, dict(self.request, operation="lookup"))
             self.accept(remote["reports"])
-        enabled = (not args.only_actions and self.repo.config.get("ACTIONS_DISPATCH") == "last-resort"
+        enabled = (not args.only_actions and args.repo and args.pr
+                   and self.repo.config.get("ACTIONS_DISPATCH") == "last-resort"
                    and any("github-actions" in c["providers"] for c in self.checks.values())
                    and self.repo.exists(WORKFLOW_PATH))
         if enabled:

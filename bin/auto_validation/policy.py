@@ -115,13 +115,17 @@ def policy_for(repo, risk_floor):
         required[DOCS] = {"command": "auto:documentation"}
     for name, check in checks.items():
         require(re.fullmatch(r"[\w./-]+", name) and name != DOCS, f"Invalid check ID {name}")
-        require(isinstance(check, dict) and set(check) <= {"command", "risk", "requires", "providers", "pass_pattern"},
+        require(isinstance(check, dict) and set(check) <= {"command", "risk", "requires", "providers", "pass_pattern", "inputs", "environment"},
                 f"Invalid policy fields for {name}")
         cmd = check.get("command")
         require(isinstance(cmd, str) and cmd.strip() not in ("", ":", "true", "exit 0"), f"No test command for {name}")
         require(strings(check.get("requires", [])), f"Invalid requires for {name}")
-        if "pass_pattern" in check:
-            re.compile(check["pass_pattern"])
+        for field in ("pass_pattern", "environment"):
+            if field in check:
+                require(isinstance(check[field], str) and check[field], f"Missing {field} for {name}")
+                re.compile(check[field])
+        if "inputs" in check:
+            require(strings(check["inputs"]) and check["inputs"], f"Invalid inputs for {name}")
         providers = check.get("providers", list(PROVIDERS))
         require(strings(providers) and providers and set(providers) <= set(PROVIDERS),
                 f"Invalid providers for {name}")

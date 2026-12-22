@@ -21,15 +21,15 @@ if [ $? -ne 0 ]; then
   exit 1
 fi
 
-if echo "$labels" | grep -qE '^status/(in-progress|review|done)$'; then
+if echo "$labels" | grep -qiE '^(hold|on hold|do not merge|blocked|status/(blocked|hold|cancelled))$'; then
+  echo "ERROR: Issue #$issue_number is held. Resolve the blocker before pushing."
+  exit 1
+elif echo "$labels" | grep -qE '^status/(in-progress|review|done)$'; then
   exit 0
 elif echo "$labels" | grep -qE '^status/(draft|researching|planning|ready)$'; then
   status=$(echo "$labels" | grep -oE '^status/[a-z-]+$' | head -1)
   echo "ERROR: Issue #$issue_number is still in '$status'."
   echo "Work must reach 'status/in-progress' before pushing."
-  exit 1
-elif echo "$labels" | grep -q '^status/blocked$'; then
-  echo "ERROR: Issue #$issue_number is blocked. Resolve the blocker before pushing."
   exit 1
 else
   echo "WARNING: No status label found on Issue #$issue_number."
