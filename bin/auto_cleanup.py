@@ -28,6 +28,9 @@ def require_cleanup_owner(scope, pr):
     require(re.fullmatch(r'[0-9a-f]{64}', token), 'cleanup owner unavailable. Resume from the original checkout')
     expected = scope.get('cleanup_owner')
     require(expected is None or token == expected, 'cleanup owner differs from the original checkout')
+    expected_digest = scope.get('cleanup_owner_digest')
+    require(expected_digest is None or hashlib.sha256(token.encode()).hexdigest() == expected_digest,
+            'cleanup owner differs from the original checkout')
     return token
 
 
@@ -36,7 +39,7 @@ def bind_cleanup_owner(scope, pr):
     require(pr['state'] == 'open' and pr['merged'] is False,
             'cannot establish cleanup ownership after merge')
     path = _record(scope, pr)
-    if scope.get('cleanup_owner') is not None or path.exists():
+    if scope.get('cleanup_owner') is not None or scope.get('cleanup_owner_digest') is not None or path.exists():
         return require_cleanup_owner(scope, pr)
     path.parent.mkdir(mode=0o700, exist_ok=True)
     # Publish complete contents atomically. A competing attempt in this

@@ -158,9 +158,12 @@ branch and reserved worktree. It also applies to tasks without a separate
 worktree. Preserve the common Git directory through cleanup and retries.
 A new clone, even at the same absolute path, has no original owner record.
 Missing, malformed or mismatched ownership evidence leaves cleanup pending
-before any local or remote deletion. Bind the token to the trusted task record before merging to distinguish
-independently prepared clones. Keep the token and task binding in the
-trusted record without exposing private paths.
+before any local or remote deletion. Gate 2 binds the SHA-256 digest of the
+local random token to the original task record before merge. A second
+checkout cannot replace that binding for the same reviewed head, even if
+it independently verified the same commit. GitHub records contain the
+digest and hashed task binding. Keep the random token and private paths
+local.
 
 If the original checkout is temporarily unavailable, restore access to it
 and resume from its coordinator checkout. Interrupted cleanup can be retried
@@ -168,7 +171,13 @@ with the same owner record, including after the remote branch has already
 been removed. For legacy merged tasks without owner evidence, keep cleanup
 pending and reconcile independently with the original owner and coordinator.
 Do not manufacture a record after merge or copy one into a new clone to
-establish ownership.
+establish ownership. An explicit original token supplied through trusted
+host policy can verify a pending legacy task with its existing task binding
+and matching local record. A legacy completion comment alone remains
+pending. A verified completion receipt binds the merge result, owner digest
+and original task. After confirmed cleanup, another host can validate that
+receipt through the authenticated coordinator record without repeating
+the merge or deletion.
 
 Check for other PRs, protection, branch reuse, local commits, locks and
 untracked or ignored files. Delete the remote branch only with an exact

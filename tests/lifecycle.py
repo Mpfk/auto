@@ -171,7 +171,7 @@ class Lifecycle(unittest.TestCase):
                           overall='PASS', errors=[], policy='trusted', tested_tree=HEAD, coverage='complete')
         self.origin = self.mock('verify_origin')
         self.validate = self.mock('preflight', return_value=self.proof)
-        self.local = self.mock('verify_checkout')
+        self.local = self.mock('verify_checkout', return_value='a' * 64)
         self.clean = self.mock('cleanup', return_value={'remote': 'removed', 'local': 'absent',
                                                        'worktree': 'absent'})
 
