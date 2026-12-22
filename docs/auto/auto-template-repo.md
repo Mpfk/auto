@@ -14,11 +14,35 @@ does not publish a template or migrate any project.
 2. Create the repository from the intended snapshot. Read the README and
    [shared workflow](playbooks/core.md). Set up authorized GitHub access
    and project reviewers. Run `bin/setup-hooks` in each clone and worktree.
-3. Open a setup issue and work on `issue/<number>`. Configure the project
-   suite in `workflow.conf` when auto-detection is insufficient. Verify
-   actual checks execute. A missing suite blocks validation.
+3. Open a setup issue and work on `issue/<number>`. Follow the first-PR
+   steps below. The template already names your suite in `workflow.conf`.
 4. Open a linked draft PR. Use the same evidence, independent review and
    merge rules as for any subsequent change.
+
+## The first project PR
+
+All three profiles reserve `tests/run.sh` for your project. Start with a real
+failing test and a nonempty `tests/run.sh` that runs your full suite. For
+example, a first test in `tests/value.sh` might check a command's output.
+Your suite can start with a single line.
+
+```sh
+bash tests/value.sh
+```
+
+Run `bash -eo pipefail tests/run.sh` and verify the intended failure. Commit
+both test files with a `test` subject and an [Auto-Red trailer](validation.md)
+naming the failing test and its actual assertion. Add the implementation in
+a separate commit and rerun the same suite. Reviewers verify that the suite
+executes real checks and fails on errors. A missing or empty runner fails
+even if the PR proposes a different command.
+
+Preflight always selects the command from the approved base. Keep the runner
+as the project grows, or propose a new `TEST_CMD` in a reviewed change. Run
+both suites during the transition and keep the old entry point working until
+that change merges. You can also select detection by setting `TEST_CMD=""`
+once exactly one project marker is present. The next PR uses the new base.
+Existing repositories keep their current configuration.
 
 ## What is copied
 
