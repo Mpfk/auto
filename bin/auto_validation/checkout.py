@@ -202,7 +202,8 @@ class Checkout:
             if self.repo not in file.resolve().parents:
                 problems.append(f"{path}: cannot validate external symlink")
                 continue
-            contents = file.read_text()
+            # Preserve CRLF and bare CR for the line-ending policy.
+            contents = file.read_bytes().decode("utf-8")
             if not contents.endswith("\n") or "\r" in contents:
                 problems.append(f"{path}: expected LF and final newline")
             if not path.endswith((".md", ".mdx")):
