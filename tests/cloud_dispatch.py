@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PORTABLE = len(sys.argv) == 2
 sys.path.insert(0, sys.argv.pop() if PORTABLE else str(ROOT / "bin"))
 from auto_validation.actions import Actions, FailedRun, Unavailable, WORKFLOW_PATH
+from auto_validation.validation import Validation
 
 
 class CloudDispatch(unittest.TestCase):
@@ -72,7 +74,7 @@ class CloudDispatch(unittest.TestCase):
         if route == "":
             # An Actions grant need not include write access to Git refs.
             result = dict(full_name="org/project", default_branch="main", permissions={"push": False})
-        elif route == "/pulls/2":
+        elif route == f"/pulls/{self.identity['pr']}":
             result = dict(state="open", head=dict(repo={"full_name": "org/project"}, sha=self.identity["head"]),
                           base=dict(repo={"full_name": "org/project"}, ref="main", sha=self.identity["base"]))
         elif route == "/branches/main":
@@ -203,6 +205,31 @@ class CloudDispatch(unittest.TestCase):
         with self.assertRaisesRegex(FailedRun, "41.*startup_failure"):
             self.lookup()
         self.assertFalse(self.posts)
+
+    def test_shared_actor_and_base_do_not_prove_which_request_failed(self):
+        # Both PRs have an intent from the same app, but only one run started.
+        run = self.run_record(title="Auto validation", conclusion="startup_failure")
+        self.runs = [run]
+        repo = SimpleNamespace(config={"ACTIONS_DISPATCH": "last-resort"}, exists=lambda _: True,
+                               base=self.branch, tree="d"*40, inputs=lambda _: "d"*40)
+        for pr, head in ((2, "b"*40), (3, "e"*40)):
+            with self.subTest(pr=pr):
+                self.identity.update(pr=pr, head=head)
+                self.client = Actions(self.identity)
+                self.comments = [self.intent()]
+                repo.head = head
+                args = SimpleNamespace(**self.identity, issue=1, expected_policy=None, only_actions=False,
+                                       adapter=None, plan=False, runner="workspace")
+                result = dict(overall=None, errors=[])
+                policy = dict(policy=self.identity["policy"], risk="high")
+                checks = {"linux-csv": {"providers": ["github-actions"]}}
+                with patch("auto_validation.validation.policy_for", return_value=(policy, checks)):
+                    Validation(args, repo, result).run()
+                self.assertIsNone(result["overall"], "Unknown request must remain pending")
+                self.assertEqual(result["missing"], ["linux-csv"])
+                self.assertRegex(str(result["errors"]), "41.*startup_failure.*Do not redispatch")
+                self.assertFalse(result["attempts"] or self.posts)
+                self.assertEqual(len(self.comments), 1)
 
     def test_generic_title_is_never_proof(self):
         self.comments = [self.intent()]
