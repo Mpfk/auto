@@ -1,19 +1,16 @@
 # Auto Framework — File Bucket Classification
 
-This document classifies every path in a consumer's Auto repo by **how it is
-distributed and how it updates**. Auto's distribution model is native to GitHub:
-files arrive once via "Use this template" (a snapshot), and CI logic is pulled
-from upstream via a reusable-workflow reference. There is no custom sync engine,
-allow-list, or ignore-list — the buckets below describe ownership and update
-behavior, not the behavior of any propagation tool.
+All [profiles](profiles.md) ship a one-time snapshot of Auto. The project owns
+the copied files. Only GitHub-native installations with an upstream caller
+also track compatible hosted PR checks by tag.
 
 ## The Three Buckets
 
 | Bucket | How it arrives | How it updates |
 |--------|----------------|----------------|
-| **Snapshot** | Copied once by "Use this template" | Consumer owns it; update by manual re-copy if desired |
-| **Reusable-workflow logic** | Referenced from upstream by `@v1`, not copied | Updates automatically when Auto moves the `v1` tag |
-| **Config** | Seeded by the template | Consumer edits; never touched again |
+| **Snapshot** | Copied once by "Use this template" | Consumer reviews and adopts updates |
+| **Reusable-workflow logic** | Linked via `@v1` in GitHub-native projects | Updates automatically when Auto moves the `v1` tag |
+| **Config** | Seeded by the template | Consumer edits and retains |
 
 ## Snapshot files — copied once, consumer owns thereafter
 
@@ -29,7 +26,7 @@ freely. To pick up newer upstream versions you re-copy by hand (see
 | `docs/auto/playbooks/*.md` | Provider-neutral workflow contracts used by every adapter |
 | `.github/codex/prompts/review.md` | Optional Codex Action review prompt asset |
 | `.github/codex/schemas/review-result.json` | Optional Codex Action output schema |
-| `bin/auto-review-preflight` | Deterministic current-head Gate 2 checks |
+| `bin/` runtime and helpers | Shared validation, coordination, setup and Gate 2 preflight |
 | `.claude/commands/auto.md` | Core slash command |
 | `.claude/commands/develop.md` | Core slash command |
 | `.claude/commands/document.md` | Core slash command |
@@ -62,20 +59,16 @@ freely. To pick up newer upstream versions you re-copy by hand (see
 | `.github/ISSUE_TEMPLATE/workflow-issue.yml` | Issue intake template |
 | `.github/labels.yml` | Workflow status and type labels |
 | `.github/pull_request_template.md` | PR checklist — enforces framework gates |
-| `.github/workflows/pr-checks.yml` | **Thin caller** — references the reusable workflow (see next bucket) |
-| `.github/workflows/issue-native-automation.yml` | Event-automation workflow |
-| `.github/workflows/issue-state-guard.yml` | Event-automation: state machine enforcer |
-| `.github/workflows/labels-sync.yml` | Event-automation: label management |
-| `.github/workflows/pr-issue-sync.yml` | Event-automation: issue-PR linkage |
-| `.github/workflows/repo-setup.yml` | Event-automation: repo bootstrap |
-| `.github/workflows/copilot-setup-steps.yml` | CI setup for Copilot |
+| `.github/workflows/pr-checks.yml` | GitHub-native caller of upstream PR checks |
+| `.github/workflows/copilot-setup-steps.yml` | GitHub-native hosted agent setup |
+| `.github/workflows/auto-validate.yml` and `.github/auto/dispatch.py` | On-demand validation only |
 | `docs/auto/` (consumer-facing files) | Auto's consumer documentation |
 | `CLAUDE.md` | Framework instructions + project instructions (see note below) |
 
-## Reusable-workflow logic — referenced from upstream, auto-updates for free
+## Reusable-workflow logic in GitHub-native projects
 
-The PR-checks logic is **not** snapshotted into your repo. Your thin
-`pr-checks.yml` caller references it by major tag:
+The GitHub-native `pr-checks.yml` caller references the upstream workflow
+by major tag.
 
 ```yaml
 jobs:
@@ -85,7 +78,7 @@ jobs:
 
 | Path | Where it lives | Update behavior |
 |------|----------------|-----------------|
-| `reusable-pr-checks.yml` | Upstream `Mpfk/auto`, referenced as `@v1` | When Auto moves the `v1` tag, your next PR runs the new logic automatically — no copy, no token |
+| `reusable-pr-checks.yml` | Upstream `Mpfk/auto`, referenced as `@v1` | When Auto moves the `v1` tag, your next PR runs the new logic automatically |
 
 A breaking change to the reusable-workflow interface ships as `v2`; you opt in
 by editing the `uses:` ref. See [`UPGRADING.md`](UPGRADING.md).
@@ -94,9 +87,9 @@ by editing the `uses:` ref. See [`UPGRADING.md`](UPGRADING.md).
 
 | Path | Notes |
 |------|-------|
-| `workflow.conf` | The one required edit. Set `TEST_CMD`; `SRC_DIRS`, `TEST_DIRS`, `MAIN_BRANCH` are auto-detected. Seeded with a commented template. |
+| `workflow.conf` | Confirm the suite, source and test directories, default branch and validation policy. |
 | `.claude/settings.json` | Project-scoped Claude Code permissions and the doc-freshness hook. Seeded with a working baseline; add your own tool permissions as needed. |
-| `README.md` | Seeded starter; replace the body with your project description. |
+| `README.md` | Project-owned introduction, tenets and workflow. |
 | `.gitignore` | Seeded common ignores; add project-specific entries. |
 | `docs/.gitkeep`, `docs/api/.gitkeep`, `docs/decisions/.gitkeep` | Directory placeholders. |
 
@@ -138,16 +131,14 @@ tool permissions. No automated process modifies it.
 
 ### `README.md` — yours after seeding
 
-Consumers replace the template README with their project's description right
-after setup. It is a snapshot file you own from day one.
+Add your project description and tenets while keeping the Auto process
+discoverable. Preserve the project-owned README when upgrading.
 
-### `.github/labels.yml` — framework-defined, consumer may extend
+### `.github/labels.yml` — managed definitions
 
-The workflow status labels (`status/*`) and type labels (`feature`, `bug`,
-`refactor`, etc.) are load-bearing — the state machine and CI gates depend on
-them. The `labels-sync.yml` event-automation workflow keeps these required
-labels present in your repo on its own schedule; it does not remove labels you
-add. You may define additional project labels alongside them.
+The active agent reconciles managed definitions and progress labels with
+the issue, PR and verified results. Preserve explicit holds and unrelated
+labels. No generated profile needs an Actions label-sync job.
 
 ### `docs/auto/` consumer-facing files vs `docs/**`
 

@@ -1,16 +1,9 @@
 name: PR Checks
-# Thin caller. The real CI logic lives in reusable-pr-checks.yml so it can be
-# shared with consumer repos via `uses: Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1`.
-# This repo dogfoods the exact pattern with a local `./` reference.
-#
-# The workflow name ("PR Checks") is load-bearing: ci-issue-gate.yml triggers on
-# `workflow_run` for it. Keep it stable.
+# Auto itself keeps the protected caller. Required statuses must run on docs
+# changes too. New projects opt into a remote @v1 caller with github-native.
 on:
   pull_request:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'CHANGELOG.md'
 
 jobs:
   checks:

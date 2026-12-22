@@ -137,7 +137,7 @@ fi
 #             key in any workflow file; and
 #         (b) semantic — if a YAML loader is available, every workflow file must
 #             parse (skipped cleanly when no loader is present).
-for wf_file in "$WF"/*.yml; do
+for wf_file in "$WF"/*.yml "$ROOT/.github/auto-profiles/"*.yml; do
   [ -e "$wf_file" ] || continue
   wf_name="$(basename "$wf_file")"
 

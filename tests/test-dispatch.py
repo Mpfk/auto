@@ -103,6 +103,7 @@ class DispatchTest(unittest.TestCase):
                 self.assertIn("--network=none", cmd)
                 self.assertIn("--read-only", cmd)
                 self.assertTrue(any(arg.endswith("target=/trusted,readonly") for arg in cmd))
+                self.assertTrue(any(arg.endswith("target=/work,readonly") for arg in cmd))
                 self.assertNotIn("must-never-reach-runner", str(cmd))
                 self.assertNotIn("GH_TOKEN", str(cmd))
                 self.assertIn("/trusted/bin/auto-validate", cmd)
