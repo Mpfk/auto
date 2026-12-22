@@ -149,13 +149,54 @@ class Checkout:
             if test_source:
                 # Restore even delegated helpers from Red, never from the candidate.
                 # Only touch this disposable clone. New tests still run in the full suite.
-                tracked = git("ls-tree", "-z", test_source, "--", *self.test_paths, cwd=work, env=env)
-                original = [":(literal)" + row.partition("\t")[2] for row in tracked.split("\0") if row]
-                git("restore", "--source", test_source, "--worktree", "--", *original, cwd=work, env=env)
+                # Include roots present only in the candidate so restore removes
+                # tracked additions as well as recovering original files.
+                roots = [path for path in self.test_paths if any(
+                    git("ls-tree", "-rz", rev, "--", path, cwd=work, env=env)
+                    for rev in (test_source, "HEAD"))]
+                if roots:
+                    git("restore", "--source", test_source, "--worktree", "--", *roots, cwd=work, env=env)
             result = subprocess.run(command, cwd=work, env=env, text=True,
                                     errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, timeout=1800)
             return result.returncode, result.stdout
+
+    def test_tree(self, revision):
+        return self.git("ls-tree", "-rz", revision, "--", *self.test_paths)
+
+    def reproduces_red(self, command, assertion):
+        code, output = self.execute(command)
+        return (code > 0 and code not in (126, 127) and assertion in output
+                and not re.search("command not found|bad interpreter|ModuleNotFoundError", output))
+
+    def integration_proof(self, red, script, entry, command, assertion):
+        # Only approved base changes may adapt the frozen proof. Compare
+        # against the divergence point, since Red itself changes the tests.
+        bases = self.git("merge-base", "--all", red, self.base).splitlines()
+        if all(self.test_tree(base) == self.test_tree(self.base) for base in bases):
+            return red
+        tree = self.git("merge-tree", "--write-tree", self.base, red)
+        if self.test_tree(tree) == self.test_tree(red):
+            return red
+        merged = self.git("commit-tree", tree, "-p", self.base, "-p", red,
+                          "-m", "test: temporary integration red")
+        require(self.git("ls-tree", "-z", merged, "--", ":(literal)" + script) == entry,
+                "named test replaced by integration base")
+        self.checkout(merged)
+        require(self.reproduces_red(command, assertion),
+                "merged pre-fix tree did not reproduce the expected red assertion")
+        return merged
+
+    def replay_green(self, revision, source, script, entry, command, errors):
+        if self.git("ls-tree", "-z", revision, "--", ":(literal)" + script) != entry:
+            errors.append(f"TDD: test suite removed or replaced {script} at {revision}")
+            return
+        self.checkout(revision)
+        changed_roots = self.test_tree(revision) != self.test_tree(source)
+        if self.execute(command, test_source=source if changed_roots else None)[0]:
+            errors.append(f"TDD: {script} did not turn green at {revision}")
+        elif changed_roots and self.execute(command)[0]:
+            errors.append(f"TDD: {script} failed in the unmodified candidate at {revision}")
 
     def preflight(self, errors):
         for path in self.paths:
@@ -179,24 +220,20 @@ class Checkout:
                 require(entry.startswith(("100644 blob ", "100755 blob ")), "TDD: expected a regular test script")
                 command = ["bash" if script.endswith(".sh") else "python3", "./" + script]
                 self.checkout(red)
-                code, output = self.execute(command)
-                if (code <= 0 or code in (126, 127) or assertion not in output or
-                        re.search("command not found|bad interpreter|ModuleNotFoundError", output)):
+                if not self.reproduces_red(command, assertion):
                     errors.append(f"TDD: {script} did not reproduce the expected red assertion at {red}")
                     continue
-                original_roots = self.git("ls-tree", "-z", red, "--", *self.test_paths)
-                for revision in dict.fromkeys([*greens, self.integration]):
-                    if self.git("ls-tree", "-z", revision, "--", ":(literal)" + script) != entry:
-                        errors.append(f"TDD: test suite removed or replaced {script} at {revision}")
-                        continue
-                    self.checkout(revision)
-                    # Tree entries include the object IDs and modes of the test roots.
-                    # Identical roots need only one replay in the actual candidate.
-                    changed_roots = self.git("ls-tree", "-z", revision, "--", *self.test_paths) != original_roots
-                    if self.execute(command, test_source=red if changed_roots else None)[0]:
-                        errors.append(f"TDD: {script} did not turn green at {revision}")
-                    elif changed_roots and self.execute(command)[0]:
-                        errors.append(f"TDD: {script} failed in the unmodified candidate at {revision}")
+                for revision in greens:
+                    self.replay_green(revision, red, script, entry, command, errors)
+                try:
+                    source = self.integration_proof(red, script, entry, command, assertion)
+                except ValueError as error:
+                    errors.append(f"TDD: {script} could not establish integration proof: {error}")
+                    continue
+                # A tree identical to the head can still need a distinct
+                # current-base Red proof.
+                if self.integration not in greens or source != red:
+                    self.replay_green(self.integration, source, script, entry, command, errors)
         if pairs:
             self.checkout(self.integration)
 
