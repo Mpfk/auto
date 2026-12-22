@@ -98,8 +98,23 @@ By default, the whole tested tree is an input to every check. To reuse one check
 
 ## Start Actions only as a last resort
 
-The default `ACTIONS_DISPATCH=disabled` never starts a run. With an approved dispatch-only `.github/workflows/auto-validate.yml` on the trusted default branch, set `ACTIONS_DISPATCH=last-resort`. Use authenticated `gh` with repository, PR, workflow, Actions permission and comment access. Do this only under a development grant permitting validation. A review-only request uses `--plan` and existing evidence. Auto never enables Actions, changes rules or deploys.
+The default `ACTIONS_DISPATCH=disabled` never starts a run. With an approved dispatch-only `.github/workflows/auto-validate.yml` on the trusted default branch, set `ACTIONS_DISPATCH=last-resort`. Use the [scoped GitHub connection](github-access.md#on-demand-validation) and confirm the workflow is active. Do this only under a development grant permitting validation. A review-only request uses `--plan` and existing evidence. Auto never enables Actions, changes rules or deploys.
 
 An unavailable Actions transport or disabled optional workflow does not stop a capable local or workspace runner. Missing pinned checks and known failures still block. Gate 2 verifies external requirements separately. Every dispatch carries the effective risk tier, including any increase requested during review. The request ID also includes that tier.
 
-The verifier checks the open same-repository PR and trusted workflow, searches for an existing matching run and verifies the successful job, attempt and corresponding evidence artifact. A single coordinator records intent on the PR before dispatch. Rerun the command to reconcile a missing response using the request ID. If no unique match appears, investigate the run and intent before authorizing another attempt. A lost response cannot trigger an automatic second dispatch. Event workflows or external required checks can still run independently.
+The verifier checks the open same-repository PR and trusted workflow, searches for an existing matching run and verifies the successful job, attempt and corresponding evidence artifact. A single coordinator records intent on the PR before dispatch. Rerun the command to reconcile a missing response using the request ID. If no unique match appears, investigate the run and intent before authorizing another attempt. Keep the intent after a timeout or rejection. An existing intent prevents automatic resubmission. Event workflows or external required checks can still run independently.
+
+A startup failure can leave the run title as `Auto validation`. Auto checks the
+workflow, repository, branch and base, then compares the actor and creation
+time with the PR intent. A unique compatible startup failure blocks with a
+possible run ID. Multiple candidates, a missing actor or an unrelated time
+remain ambiguous. An unexpanded title can never supply evidence. Inspect
+the original attempt, jobs and artifacts before any authorized recovery.
+Keep the PR in draft. Do not remove the intent or submit another event to
+work around a failed or missing result.
+
+For reuse in a fresh task, run preflight again with the same trusted base,
+head, PR, risk and policy. Auto rechecks the exact run and attempt after
+download, verifies the live refs and checks the evidence against the
+current obligations. Inspect `reused`, `attempts`, `missing` and `errors` in
+the JSON report. Local checks without authenticated evidence run again.

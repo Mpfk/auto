@@ -71,3 +71,49 @@ not.
 
 Hooks that call GitHub must no-op with a warning when their required transport
 is unavailable. Local policy checks and tests still run.
+
+## On-demand validation
+
+For the optional fallback, use a repository-scoped GitHub App installation
+token or an equivalent short-lived host connection in the trusted
+coordinator. Keep credentials outside the PR checkout and test processes.
+Use a network policy that permits the GitHub API and the artifact download.
+A Git-only checkout cannot dispatch workflows. Access for pushing commits
+and merging PRs is a separate capability.
+
+| Operation | Repository permissions |
+| --- | --- |
+| Read the live base, PR, workflow, runs, jobs and artifacts | Contents read, Pull requests read, Actions read |
+| Record the intent on a PR | [Pull requests write or Issues write](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment) |
+| Start an eligible missing check | [Actions write](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) |
+
+Metadata read is implicit for GitHub App installations. The workflow's own
+token stays read-only. A repository push flag cannot prove dispatch rights.
+Auto never queries the [administrative settings endpoint](https://docs.github.com/en/rest/actions/permissions#get-github-actions-permissions-for-a-repository)
+to authorize a run. The workflow state and actual API decisions govern.
+
+Before using the fallback, set `REPO` to `owner/name` and `PR` to the open
+PR number. Run these read-only checks with the same host connection that
+will run preflight. They use basic `gh api` calls compatible with CLI 2.46.
+Auto reads each page explicitly without requiring `--slurp`.
+
+```sh
+set -e
+api="repos/$REPO"
+workflow="$api/actions/workflows/auto-validate.yml"
+gh api "$api/pulls/$PR" --jq '[.state,.head.repo.full_name,.head.sha,.base.ref,.base.sha]'
+gh api "$api/branches/$(gh api "$api" --jq .default_branch)" --jq .commit.sha
+gh api "$api/issues/$PR/comments?per_page=1" --jq length
+test "$(gh api "$workflow" --jq .state)" = active
+gh api "$workflow/runs?event=workflow_dispatch&per_page=1" --jq .total_count
+gh api "$api/actions/artifacts?per_page=1" --jq .total_count
+```
+
+Confirm the same repository and live default branch, then run
+`auto-validate --plan` with the pinned revisions. Reads cannot verify write
+access. Prove it only during an authorized [last-resort validation](validation.md#start-actions-only-as-a-last-resort).
+HTTP 401 means authentication failed. Check the connection, restrictions
+and rate limits on 403. A 404 can mean missing or hidden resources. A
+disabled workflow, denied request or inaccessible artifact supplies no
+coverage. Pinning a check to Actions keeps that check outstanding when
+the provider is unavailable. Keep normal workspace validation independent.

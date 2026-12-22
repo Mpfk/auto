@@ -49,7 +49,7 @@ elif path.endswith(("/runs", "/runs/100")):
                  "conclusion": "failure" if mode == "disabled_failure" else "success"}]
     data = runs[0] if path.endswith("/runs/100") else {"workflow_runs": runs}
 elif path.endswith("/jobs"):
-    data = {"jobs": [{"name": "validate", "conclusion": "success", "run_attempt": 2}]}
+    data = {"jobs": [{"id": 7, "name": "validate", "conclusion": "success", "run_attempt": 2}]}
 elif path.endswith("/artifacts"):
     request = json.loads((root / "submissions").read_text())["inputs"]["request_id"]
     data = {"artifacts": [{"name": "auto-validation-" + request + "-2", "id": 91, "expired": False}]}

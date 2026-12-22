@@ -53,6 +53,8 @@ run elsewhere. Never start a run to work around a test failure.
    revision, base, policy, effective risk and workflow. The trusted verifier
    honors a higher risk floor. Recover a lost response by finding
    `Auto validation <request_id>`. If the match is ambiguous, wait and recheck.
+   An unexpanded name can identify a possible startup failure but can never
+   prove a pass. Preserve the intent and [inspect the original attempt](validation.md#start-actions-only-as-a-last-resort).
 3. The trusted workflow checks an open same-repository PR against GitHub before
    and after execution. It requires both the dispatch commit and current target
    commit to equal the expected base. It rejects forks and other target branches.
