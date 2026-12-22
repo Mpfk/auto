@@ -64,8 +64,18 @@ def prior_tests(base, head, config, errors):
                 errors.append(f"TDD violation: {subject} needs an earlier test-only commit")
             else:
                 red = eligible[-1]
-                pairs.setdefault(red, (tests[red], commit))
-        elif changed and re.match(r"test(?:\(|:|!)", subject):
+                if red not in pairs:
+                    pairs[red] = (set(code), [commit])
+                else:
+                    covered, greens = pairs[red]
+                    if (re.match(r"refactor(?:\(|:|!)", subject) and set(code) <= covered
+                            and git("merge-base", "--is-ancestor", greens[-1], commit,
+                                    check=False).returncode == 0):
+                        greens.append(commit)
+                    else:
+                        errors.append(f"TDD violation: {subject} needs a fresh failing test")
+        elif (changed and re.match(r"test(?:\(|:|!)", subject)
+              and all(in_roots(path, config.get("TEST_DIRS", DEFAULT_TESTS)) for path in paths)):
             tests[commit] = changed
     return tests, pairs
 
@@ -92,6 +102,8 @@ class Checkout:
         self.paths = files("diff", f"{self.base}...{self.head}")
         self.base_files = set(git("ls-tree", "-r", "--name-only", "-z", self.base).split("\0"))
         self.config = settings(self.base_file("workflow.conf")) if self.exists("workflow.conf") else {}
+        roots = self.config.get("TEST_DIRS", DEFAULT_TESTS).split()
+        self.test_paths = [":(literal)" + root.rstrip("/") for root in roots]
         self.tmp = tmp
         self.env = {
             "PATH": os.environ.get("PATH", os.defpath), "HOME": str(tmp), "TMPDIR": str(tmp),
@@ -124,7 +136,7 @@ class Checkout:
     def base_file(self, path):
         return git("cat-file", "blob", self.base + ":" + path)
 
-    def execute(self, command):
+    def execute(self, command, test_source=None):
         # A reset alone cannot undo repository settings, hook changes or
         # tool caches. Keep commands and each red/green replay disposable.
         with tempfile.TemporaryDirectory(dir=self.tmp) as scratch:
@@ -134,37 +146,94 @@ class Checkout:
                 str(self.repo), str(work), env=env)
             git("remote", "remove", "origin", cwd=work, env=env)
             git("checkout", "--quiet", "--detach", self.git("rev-parse", "HEAD"), cwd=work, env=env)
+            if test_source:
+                # Restore even delegated helpers from Red, never from the candidate.
+                # Only touch this disposable clone. New tests still run in the full suite.
+                # Include roots present only in the candidate so restore removes
+                # tracked additions as well as recovering original files.
+                roots = [path for path in self.test_paths if any(
+                    git("ls-tree", "-rz", rev, "--", path, cwd=work, env=env)
+                    for rev in (test_source, "HEAD"))]
+                if roots:
+                    git("restore", "--source", test_source, "--worktree", "--", *roots, cwd=work, env=env)
             result = subprocess.run(command, cwd=work, env=env, text=True,
                                     errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, timeout=1800)
             return result.returncode, result.stdout
+
+    def test_tree(self, revision):
+        return self.git("ls-tree", "-rz", revision, "--", *self.test_paths)
+
+    def reproduces_red(self, command, assertion):
+        code, output = self.execute(command)
+        return (code > 0 and code not in (126, 127) and assertion in output
+                and not re.search("command not found|bad interpreter|ModuleNotFoundError", output))
+
+    def integration_proof(self, red, script, entry, command, assertion):
+        # Only approved base changes may adapt the frozen proof. Compare
+        # against the divergence point, since Red itself changes the tests.
+        bases = self.git("merge-base", "--all", red, self.base).splitlines()
+        if all(self.test_tree(base) == self.test_tree(self.base) for base in bases):
+            return red
+        tree = self.git("merge-tree", "--write-tree", self.base, red)
+        if self.test_tree(tree) == self.test_tree(red):
+            return red
+        merged = self.git("commit-tree", tree, "-p", self.base, "-p", red,
+                          "-m", "test: temporary integration red")
+        require(self.git("ls-tree", "-z", merged, "--", ":(literal)" + script) == entry,
+                "named test replaced by integration base")
+        self.checkout(merged)
+        require(self.reproduces_red(command, assertion),
+                "merged pre-fix tree did not reproduce the expected red assertion")
+        return merged
+
+    def replay_green(self, revision, source, script, entry, command, errors):
+        if self.git("ls-tree", "-z", revision, "--", ":(literal)" + script) != entry:
+            errors.append(f"TDD: test suite removed or replaced {script} at {revision}")
+            return
+        self.checkout(revision)
+        changed_roots = self.test_tree(revision) != self.test_tree(source)
+        if self.execute(command, test_source=source if changed_roots else None)[0]:
+            errors.append(f"TDD: {script} did not turn green at {revision}")
+        elif changed_roots and self.execute(command)[0]:
+            errors.append(f"TDD: {script} failed in the unmodified candidate at {revision}")
 
     def preflight(self, errors):
         for path in self.paths:
             if path.endswith(".md") and not (path.startswith(("docs/", ".agents/", ".github/", ".claude/"))
                     or path in ("README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md")):
                 errors.append(f"Documentation placement violation: {path}")
-        _, pairs = prior_tests(self.base, self.head, self.config, errors)
-        replay = self.config.get("TDD_REPLAY", "optional")
-        require(replay in ("optional", "required"), "Invalid TDD_REPLAY mode")
-        for red, (tests, green) in pairs.items():
+        tests, pairs = prior_tests(self.base, self.head, self.config, errors)
+        # Older bases may say optional, but an unattended gate always needs proof.
+        require(self.config.get("TDD_REPLAY", "required") in ("optional", "required"),
+                "Invalid TDD_REPLAY mode")
+        for red, (_, greens) in pairs.items():
             body = git("show", "-s", "--format=%B", red)
             trailers = re.findall(r"^Auto-Red: (.+?) \| (.+)$", body, re.M)
-            if not trailers and replay == "required":
+            if not trailers:
                 errors.append(f"TDD: missing Auto-Red command and assertion on {red}")
             for script, assertion in trailers:
                 # Never evaluate arbitrary commit text as shell code.
-                require(script in tests and script.endswith((".sh", ".py")), "TDD trailer must name a changed test script")
+                require(script in tests[red] and script.endswith((".sh", ".py")) and assertion.strip(),
+                        "TDD trailer must name a changed test script and assertion")
+                entry = self.git("ls-tree", "-z", red, "--", ":(literal)" + script)
+                require(entry.startswith(("100644 blob ", "100755 blob ")), "TDD: expected a regular test script")
                 command = ["bash" if script.endswith(".sh") else "python3", "./" + script]
                 self.checkout(red)
-                code, output = self.execute(command)
-                if (code in (0, 126, 127) or assertion not in output or
-                        re.search("command not found|bad interpreter|ModuleNotFoundError", output)):
+                if not self.reproduces_red(command, assertion):
                     errors.append(f"TDD: {script} did not reproduce the expected red assertion at {red}")
                     continue
-                self.checkout(green)
-                if self.execute(command)[0]:
-                    errors.append(f"TDD: {script} did not turn green at {green}")
+                for revision in greens:
+                    self.replay_green(revision, red, script, entry, command, errors)
+                try:
+                    source = self.integration_proof(red, script, entry, command, assertion)
+                except ValueError as error:
+                    errors.append(f"TDD: {script} could not establish integration proof: {error}")
+                    continue
+                # A tree identical to the head can still need a distinct
+                # current-base Red proof.
+                if self.integration not in greens or source != red:
+                    self.replay_green(self.integration, source, script, entry, command, errors)
         if pairs:
             self.checkout(self.integration)
 

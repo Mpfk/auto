@@ -69,6 +69,19 @@ The optional per-check `providers` list narrows eligibility. In hybrid mode, map
 
 ## Preserve test-first proof
 
+Each new behavior needs its own failing test commit, even if the approved
+base omits `TDD_REPLAY` or sets it to `optional`. A refactor may reuse the
+proof for the implementation paths it covers. The same script must stay in
+place and pass at Green, at each such refactor and on the integrated result.
+
+Preflight runs the original test files and also checks the candidate as
+delivered. A new test directory cannot replace the original helper. When a
+parallel merge changes shared test fixtures, Auto combines the approved
+base with the failing test commit. If this changes the proof files, the same
+assertion must still fail before the fix. A conflict or a missing failure
+blocks the change. Reconcile the branches and repeat the test-first cycle
+if the expected behavior has changed.
+
 Commit a failing test first with a Conventional `test` subject. Include a line such as `Auto-Red: tests/test-export.sh | FAIL: expected CSV header` in the commit body. Name a changed shell or Python test script under `TEST_DIRS` and a distinctive assertion from its output. Wrap a language-specific test command in a checked-in script where needed. The script should fail because the behavior is missing, then pass in the implementation commit. A broken runtime does not establish a red test.
 
 Preflight requires the trailer and replays that script on the test commit and first implementation commit, including host-managed branches and portable projects with older bases. Independent review must separately confirm the relevance of the failing assertion, coverage of each new behavior and the connection between tests and implementation. Keep a refactor green.
