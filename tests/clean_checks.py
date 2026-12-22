@@ -6,6 +6,19 @@ from validation import Fixture
 
 
 class IsolatedChecks(Fixture):
+    def test_docs_require_lf_in_committed_bytes(self):
+        self.setup()
+        self.git("config", "core.autocrlf", "false")
+        for ending in ("\r\n", "\r", ""):
+            with self.subTest(ending=repr(ending)):
+                self.write("README.md", "# Auto" + ending)
+                self.commit("docs: exercise non-LF content")
+                result = self.validate(ok=False)
+                self.assertIn("expected LF and final newline", str(result["errors"]))
+        self.write("README.md", "# Auto\n")
+        self.commit("docs: normalize line endings")
+        self.assertEqual("PASS", self.validate()["overall"])
+
     def test_audit_cannot_repair_committed_documentation(self):
         self.setup(checks={"audit": {"risk": "docs", "command": "echo '[ok](src/file)' > README.md"}})
         self.write("README.md", "[broken](missing-file.md)\n")
