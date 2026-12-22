@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# workflow-config.sh already runs the Codex, review and template fixtures.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for suite in tests/*.sh; do
+  [[ -x "$suite" ]] || continue
+  case "$suite" in
+    tests/test-codex-support.sh|tests/test-codex-e2e.sh|tests/test-review-preflight.sh|tests/test-publish-template.sh) continue ;;
+  esac
+  bash "$suite"
+done

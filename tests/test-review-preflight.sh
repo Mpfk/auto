@@ -86,6 +86,12 @@ run_fail "stale integration base fails" "stale" \
 run_fail "cannot replace the approved suite" "test-command" \
   --base main --expected-head "$HEAD_SHA" --test-command true
 
+git -C "$REPO" switch -q -c issue/failing
+printf 'exit 1\n' >> "$REPO/tests/pass.sh"
+git -C "$REPO" commit -qam "test(core): fail configured tests"
+run_fail "failed configured tests fail" "suite" \
+  --base main --expected-head "$(git -C "$REPO" rev-parse HEAD)"
+
 git -C "$REPO" switch -q main
 git -C "$REPO" switch -q -c issue/2
 mkdir -p "$REPO/src"
@@ -148,12 +154,6 @@ git -C "$REPO" commit --allow-empty -q -m "not conventional"
 BAD_HEAD="$(git -C "$REPO" rev-parse HEAD)"
 run_fail "non-conventional commit fails" "Conventional" \
   --base main --expected-head "$BAD_HEAD"
-
-git -C "$REPO" switch -q issue/1
-printf 'exit 1\n' >> "$REPO/tests/pass.sh"
-git -C "$REPO" commit -qam "test(core): fail configured tests"
-run_fail "failed configured tests fail" "suite" \
-  --base main --expected-head "$(git -C "$REPO" rev-parse HEAD)"
 
 echo
 echo "Results: $PASS passed, $FAIL failed"
