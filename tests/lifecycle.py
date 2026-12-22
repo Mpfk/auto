@@ -164,7 +164,7 @@ class Lifecycle(unittest.TestCase):
         self.scope['grant'] = dict(requester='owner', repo=REPO, implement=True, merge=True)
         self.proof = dict(schema='auto.validation/v1', repo=REPO, issue=7, pr=8, head=HEAD,
                           base=BASE, missing=[], required=['unit'], preflight='PASS',
-                          overall='PASS', errors=[], policy='trusted', tested_tree=HEAD)
+                          overall='PASS', errors=[], policy='trusted', tested_tree=HEAD, coverage='complete')
         self.origin = self.mock('verify_origin')
         self.validate = self.mock('preflight', return_value=self.proof)
         self.local = self.mock('verify_checkout')
@@ -308,6 +308,20 @@ class Lifecycle(unittest.TestCase):
         adapter.return_value = verdict
         self.assertTrue(self.command()['merged'])
 
+    def test_incomplete_coverage_or_missing_binding_does_not_pass(self):
+        for change in [dict(coverage='incomplete'), dict(policy=''), dict(tested_tree='')]:
+            self.validate.return_value = {**self.proof, **change}
+            self.assertTrue(self.command()['blocked'])
+            self.assertTrue(self.host.pr['draft'])
+
+    def test_direct_resume_records_scope_and_validation_without_duplicating(self):
+        self.scope['intent'] = 'draft'
+        result = self.command()
+        self.assertEqual(result['validation'], self.proof)
+        self.assertTrue(any('Gate 1' in c['body'] for c in self.host.comments[7]))
+        self.assertEqual(self.command()['next'], 'draft')
+        self.assertEqual(len(self.host.comments[7]), 1)
+
     def test_validation_rejected_before_readiness(self):
         for change in [dict(repo='other/project'), dict(head=OTHER), dict(base=OTHER),
                        dict(preflight='FAIL'), dict(missing=['build']), dict(required=[]),
@@ -417,6 +431,37 @@ class LocalCleanup(unittest.TestCase):
     def clean(self):
         with patch.object(auto, 'verify_origin'):
             return auto.cleanup(self.host, self.scope, self.host.pr)
+
+    def test_cli_transport_and_scope_boundary(self):
+        git('remote', 'set-url', 'origin', 'https://github.com/org/project.git')
+        with tempfile.TemporaryDirectory() as control:
+            bridge = Path(control) / 'host'
+            bridge.write_text("""#!/usr/bin/env python3
+import json, sys
+request = json.load(sys.stdin)
+assert request['method'] == 'GET', 'status must remain read-only'
+data = {'': {'full_name': 'org/project', 'default_branch': 'main'},
+        '/branches/main': {'name': 'main', 'commit': {'sha': 'a'*40}},
+        '/issues/7': {'number': 7, 'state': 'open', 'labels': []}, '/pulls': []}
+path = request['path'].split('?')[0]
+assert path.startswith('/repos/org/project')
+print(json.dumps(data[path[len('/repos/org/project'):]]))
+""")
+            bridge.chmod(0o700)
+            scope = dict(schema='auto.work/v1', repo=REPO, issue=7, target='main', intent='draft',
+                         requester='owner', writer='session',
+                         grant=dict(requester='owner', repo=REPO, implement=True), transport=str(bridge))
+            policy = Path(control) / 'policy.json'
+            policy.write_text(json.dumps(scope))
+            cmd = [str(ROOT / 'bin/auto-work'), 'status', '--scope']
+            result = json.loads(run(*cmd, str(policy)))
+            self.assertEqual(result['next'], 'start')
+            self.assertIsNone(result['blocked'])
+            local = Path.cwd() / 'unsafe.json'
+            local.write_text(policy.read_text())
+            rejected = subprocess.run(cmd + [str(local)], capture_output=True, text=True)
+            self.assertTrue(rejected.returncode)
+            self.assertIn('outside', json.loads(rejected.stdout)['blocked'])
 
     def test_reject_remote_url_mismatch(self):
         with self.assertRaises(auto.Block):
