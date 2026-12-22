@@ -23,6 +23,16 @@ def prove_merge(host, pr, target):
             'merge result is not confirmed on ' + target)
 
 
+def verify_merge_tree(host, pr, base, tree, method):
+    result = pr['merge_commit_sha']
+    commit = host.get('git/commits/' + result)
+    require(commit['sha'] == result and commit['tree']['sha'] == tree,
+            'Merged commit tree differs from approved integration tree. Reconcile before completion')
+    if method in ('squash', 'merge'):
+        require(commit['parents'] and commit['parents'][0]['sha'] == base,
+                'Merged commit first parent differs from approved target. Reconcile before completion')
+
+
 def verify_live_refs(host, scope, pr, base):
     require(branch_state(host, scope['target'])['commit']['sha'] == base
             and branch_state(host, pr['head']['ref'])['commit']['sha'] == pr['head']['sha'],

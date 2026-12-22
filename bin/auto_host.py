@@ -109,7 +109,7 @@ class GitHub:
                 and result['data'] and not result.get('errors'), 'GitHub GraphQL operation incomplete')
         return result['data']
 
-    def check_hold_snapshot(self, issues, prs):
+    def check_hold_snapshot(self, issues, prs, revision=None):
         """Read all relevant labels together through the authenticated transport."""
         fields = []
         expected = {}
@@ -119,6 +119,10 @@ class GitHub:
                 alias = prefix + str(number)
                 endpoint = 'issue' if kind == 'Issue' else 'pullRequest'
                 reason = 'stateReason' if kind == 'Issue' else ''
+                if kind == 'PullRequest' and number == revision:
+                    reason = ('isDraft isInMergeQueue headRefOid baseRefOid headRefName baseRefName '
+                              'headRef { name target { oid } repository { nameWithOwner } } '
+                              'baseRef { name target { oid } repository { nameWithOwner } }')
                 fields.append(f'{alias}: {endpoint}(number:{number}) {{'
                               f' __typename number state {reason}'
                               ' labels(first:100) { totalCount nodes { name } pageInfo { hasNextPage } } }')

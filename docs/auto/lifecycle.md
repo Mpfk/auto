@@ -134,6 +134,10 @@ verified merge, closed issue and completed cleanup finish the child.
    `squash`. Set `method` to `merge` or `rebase` when required. Honor any
    merge queue and wait for confirmation. Only one coordinator submits
    merges for a target at a time. Refresh remaining children after each merge.
+   The final authenticated hold snapshot includes both live branch refs,
+   PR state and draft status. A changed or missing pin blocks submission.
+   GitHub accepts an expected head but provides no atomic expected-base
+   condition, so the resulting commit must also be checked after merge.
    If a PR still reports an older base snapshot, Auto pins the authenticated
    target branch SHA, checks it against GraphQL's live base ref and verifies
    the snapshot is its ancestor using a comparison of exact revisions.
@@ -144,7 +148,17 @@ verified merge, closed issue and completed cleanup finish the child.
    If GitHub reports `BEHIND`, follow the protected-update procedure below.
    Auto preserves branch protection and queue requirements.
 6. **Complete.** Verify the merged PR and resulting commit on the intended
-   target, including squash and rebase outcomes. Match the coordinator's
+   target, including squash and rebase outcomes. Gate 2 binds the approved
+   base, integration tree and submission method to the exact task.
+   Read the authenticated merge-result commit and require its tree to
+   match that approval before recording closure, done labels or cleanup.
+   A direct squash or merge must also have the pinned target as first
+   parent. Rebase and queue results must match the tree. On a lost merge
+   response or later status check, apply the same verification from Gate 2
+   and reconcile mismatches without repeating the merge. Already verified
+   historical completion receipts retain their existing ownership checks.
+   Pending historical merges without an integration proof require
+   coordinator reconciliation. Match the coordinator's
    original task record before closing the resolved issue or deleting
    anything. Reconcile the issue and PR to `status/done`. GitHub already
    closes a merged PR. Preserve its history.
@@ -220,8 +234,9 @@ been removed. For legacy merged tasks without owner evidence, keep cleanup
 pending and reconcile independently with the original owner and coordinator.
 Do not manufacture a record after merge or copy one into a new clone to
 establish ownership. An explicit original token supplied through trusted
-host policy can verify a pending legacy task with its existing task binding
-and matching local record. A legacy completion comment alone remains
+host policy can verify ownership with the existing task binding and matching
+local record. A pending task still needs the original integration evidence
+and a matching merge result before cleanup. A legacy completion comment alone remains
 pending. A verified completion receipt binds the merge result, owner digest
 and original task. After confirmed cleanup, another host can validate that
 receipt through the authenticated coordinator record without repeating
