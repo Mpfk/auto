@@ -413,7 +413,20 @@ class Work:
             return
         try:
             self.refresh(pr)
-            verify_checkout(s, pr)
+            gate, _ = self.comment(issue['number'], 'gate2')
+            previous = gate.get('body', '')
+            owner = self.gate_owner(previous, pr)
+            if owner:
+                require(s.get('cleanup_owner_digest', owner) == owner,
+                        'cleanup owner differs from the trusted scope')
+                s['cleanup_owner_digest'] = owner
+            token = verify_checkout(s, pr)
+            if s['intent'] == 'implement':
+                require(isinstance(token, str) and re.fullmatch(r'[0-9a-f]{64}', token),
+                        'missing checkout ownership evidence')
+                digest = hashlib.sha256(token.encode()).hexdigest()
+                require(not owner or digest == owner, 'cleanup owner differs from the original checkout')
+                s['cleanup_owner_digest'] = digest
             self.check_parent()
             proof = preflight(s, pr)
             self.result['validation'] = proof
@@ -446,10 +459,20 @@ class Work:
                 f"at `{identity['base']}`\n- Checks: {', '.join(proof['required'])}\n"
                 f"- Tested tree: `{proof['tested_tree']}`\n- Policy: `{proof['policy']}`\n"
                 f"- Criteria: {s['plan']['criteria']}\n\nGate 2 passed for this revision.")
-        self.record(issue['number'], 'gate2', text + '\n\n' + self.binding(pr))
+        try:
+            current, _ = self.comment(issue['number'], 'gate2')
+            require(current.get('body', '') == previous,
+                    'Gate 2 changed. Reconcile the original cleanup owner')
+            self.record(issue['number'], 'gate2', text + '\n\n' + self.owner_binding(pr, digest))
+        except Block:
+            self.set_draft(pr, True)
+            raise
         self.dependencies()
         try:
             require(verified_review(self.host, s, pr) == review, 'review changed. Recheck Gate 2')
+            current, _ = self.comment(issue['number'], 'gate2')
+            require(self.gate_owner(current.get('body', ''), pr) == digest,
+                    'Gate 2 cleanup owner changed. Reconcile before merging')
         except Block:
             self.set_draft(pr, True)
             raise
@@ -486,6 +509,19 @@ class Work:
     def binding(self, pr):
         return '<!-- auto/owned/' + task_key(self.scope, pr) + ' -->'
 
+    def owner_binding(self, pr, digest):
+        return f"<!-- auto/cleanup-owner/{pr['head']['sha']}/{digest} -->\n" + self.binding(pr)
+
+    def gate_owner(self, body, pr):
+        # A same-head record cannot be rebound to another checkout or scope.
+        matches = re.findall(r'^<!-- auto/cleanup-owner/([0-9a-f]+)/([0-9a-f]{64}) -->$', body, re.M)
+        current = [digest for head, digest in matches if head == pr['head']['sha']]
+        if f"<!-- auto/cleanup-owner/{pr['head']['sha']}/" in body:
+            require(len(current) == 1 and body.endswith(self.owner_binding(pr, current[0])),
+                    'cleanup owner or task binding changed. Reconcile the original checkout')
+            return current[0]
+        return None
+
     def complete(self, pr, mutate):
         s = self.scope
         prove_merge(self.host, pr, s['target'])
@@ -497,7 +533,19 @@ class Work:
         bound = gate.get('body', '').endswith(self.binding(pr))
         key = 'cleanup-' + str(pr['number']) + '-' + pr['head']['sha']
         prior, marker = self.comment(number, key)
-        complete = prior.get('body', '').startswith(marker + 'Complete.')
+        body = prior.get('body', '')
+        owner = self.gate_owner(gate.get('body', ''), pr)
+        # An explicitly supplied original token is trusted host evidence for
+        # a pending legacy task. A bare historical completion is insufficient.
+        token = s.get('cleanup_owner')
+        if owner is None and bound and isinstance(token, str) and re.fullmatch(r'[0-9a-f]{64}', token):
+            owner = hashlib.sha256(token.encode()).hexdigest()
+        complete = body.startswith(marker + 'Complete.')
+        if complete:
+            require(owner and body.startswith(marker + f"Complete. Merged #{pr['number']} at `{pr['merge_commit_sha']}`.")
+                    and body.endswith(self.owner_binding(pr, owner)),
+                    'legacy or unverified cleanup receipt. Reconcile original owner')
+
         self.result.update(closed=issue['state'] == 'closed')
         if issue['state'] != 'closed':
             # A lost close response may leave no cleanup record. Read the timeline
@@ -535,13 +583,15 @@ class Work:
                 self.check_issue(fresh)
                 require(fresh['state'] == 'closed', 'issue reopened during cleanup')
             authorized()
+            require(owner, 'missing original cleanup owner evidence. Reconcile original checkout')
+            s['cleanup_owner_digest'] = owner
             resources = cleanup(self.host, s, pr, authorized)
         except Block as e:
             self.record(number, key, f"Pending after merge of #{pr['number']}. {e}")
             raise
         details = ', '.join(name + ' ' + status for name, status in resources.items())
         self.record(number, key, f"Complete. Merged #{pr['number']} at `{pr['merge_commit_sha']}`. "
-                    f"Issue closed. Cleanup verified ({details}).")
+                    f"Issue closed. Cleanup verified ({details}).\n\n" + self.owner_binding(pr, owner))
         self.result.update(cleanup_complete=True, next='done')
 
 

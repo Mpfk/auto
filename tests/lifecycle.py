@@ -171,7 +171,7 @@ class Lifecycle(unittest.TestCase):
                           overall='PASS', errors=[], policy='trusted', tested_tree=HEAD, coverage='complete')
         self.origin = self.mock('verify_origin')
         self.validate = self.mock('preflight', return_value=self.proof)
-        self.local = self.mock('verify_checkout')
+        self.local = self.mock('verify_checkout', return_value='a' * 64)
         self.clean = self.mock('cleanup', return_value={'remote': 'removed', 'local': 'absent',
                                                        'worktree': 'absent'})
 
@@ -485,11 +485,14 @@ class LocalCleanup(unittest.TestCase):
         git('worktree', 'add', '-q', '-b', 'issue/7', 'task')
         git('push', '-q', 'origin', 'issue/7')
         self.host = Host()
-        self.host.pr.update(merged=True, state='closed', merge_commit_sha=RESULT)
         self.host.pr['head']['sha'] = self.head
         self.host.branches['issue/7']['commit']['sha'] = self.head
         self.scope = dict(repo=REPO, issue=7, cleanup=True, released=True, target='main',
                           worktree=str(Path('task').resolve()))
+        os.chdir('task')
+        auto.verify_checkout(self.scope, self.host.pr)
+        os.chdir('..')
+        self.host.pr.update(merged=True, state='closed', merge_commit_sha=RESULT)
 
     def clean(self):
         with patch.object(auto, 'verify_origin'):

@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from auto_host import git, require
+from auto_cleanup import bind_cleanup_owner, require_cleanup_owner
 
 
 def branch_state(host, name):
@@ -35,6 +36,8 @@ def verify_checkout(scope, pr):
         for name in filter(None, changed):
             require(any(name == p or name.startswith(p.rstrip('/') + '/') for p in paths),
                     'change outside assigned paths. Reconcile ownership with the coordinator')
+    if scope.get('intent') != 'draft':
+        return bind_cleanup_owner(scope, pr)
 
 
 def _trees():
@@ -122,6 +125,12 @@ def remove_resources(host, scope, pr, before_write):
             and name == scope.get('branch', 'issue/' + str(scope['issue']))
             and name not in (scope['target'], host.get('')['default_branch']), 'foreign or default branch')
     require(not scope.get('shared'), 'branch still shared by dependent work')
+    owner_token = require_cleanup_owner(scope, pr)
+
+    def authorized():
+        before_write()
+        require(require_cleanup_owner(scope, pr) == owner_token, 'cleanup owner changed')
+
     local, remote = _local(ref), _remote(ref)
     require(local in ('', head) and remote in ('', head), 'branch moved beyond the reviewed commit')
     owned = _owned_tree(scope, ref, head)
@@ -133,18 +142,19 @@ def remove_resources(host, scope, pr, before_write):
         require(not host.all('pulls', state='open', head=owner + ':' + name)
                 and not host.all('pulls', state='open', base=name),
                 'branch still used by another open PR')
-        before_write()
+        authorized()
         git('push', '--force-with-lease=' + ref + ':' + head, 'origin', ':' + ref)
         require(not _remote(ref), 'remote cleanup not confirmed')
     if owned:
-        before_write()
+        authorized()
         require(_owned_tree(scope, ref, head) == owned, 'worktree changed during cleanup')
         git('worktree', 'remove', str(owned))
     require(_owned_tree(scope, ref, head) is None, 'worktree removal not confirmed')
     if local:
-        before_write()
+        authorized()
         require(_owned_tree(scope, ref, head) is None, 'preserve newly checked out branch')
         git('update-ref', '--no-deref', '-d', ref, head)
     require(not _local(ref) and not _remote(ref), 'branch removal not confirmed')
+    require(require_cleanup_owner(scope, pr) == owner_token, 'cleanup owner changed')
     return {key: 'removed' if old else 'absent'
             for key, old in [('remote', remote), ('local', local), ('worktree', owned)]}
