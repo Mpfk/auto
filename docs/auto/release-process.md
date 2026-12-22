@@ -1,18 +1,11 @@
 # Release Process
 
-This document describes how to cut a new release of Auto.
-
-A release does two things at once:
-
-1. Publishes an immutable `vX.Y.Z` tag for the new version.
-2. Moves the **floating major tag** (`v1`) to point at that release, so every
-   consumer whose `pr-checks.yml` references the reusable workflow as `@v1`
-   picks up the new CI logic automatically — for free, with no token and no
-   action on their part.
-
-There is no sync engine, no PAT, and no scheduled job involved. Distribution is
-native GitHub: consumers reference the reusable workflow by tag, and moving the
-tag delivers the update.
+Release, tag movement and template publication each require authorization.
+A framework merge does not authorize them. Publish the immutable release tag
+first. Move the **floating major tag** only for a compatible release.
+Existing `@v1` callers receive reusable PR-check updates when `v1` moves.
+The default and on-demand profiles have no such caller. Their files and
+validation rules remain snapshots until explicitly upgraded.
 
 ## Version format
 
@@ -111,17 +104,10 @@ git commit -S -m "chore(release): vX.Y.Z"
 The commit-msg hook appends `Closes #N` on an `issue/*` branch — that is
 expected and fine; it closes the release-tracking issue when the PR merges.
 
-Then open a PR, wait for CI to pass, and merge it to `main`:
-
-```bash
-git push -u origin issue/{n}
-gh pr create --fill
-# once CI is green:
-gh pr merge --squash --delete-branch
-```
-
-The release commit is now on `main`. The tagging steps below run against that
-merged commit.
+Push the issue branch and open a linked draft PR. Follow the shared
+[review](playbooks/review.md) and [merge](playbooks/merge.md) playbooks.
+Verify the intended target, release commit, issue closure and safe cleanup
+before tagging.
 
 ### 5. Create the signed `vX.Y.Z` tag
 
@@ -158,28 +144,19 @@ logic on their next pull request — automatically, using only the default
 
 ### 7. Refresh the template snapshot
 
-CI updates reach consumers automatically via `@v1` (step 6). The **instruction
-files** in `Mpfk/auto-template` — slash commands, agent definitions, `CLAUDE.md`,
-hooks, and docs — are a one-time snapshot, so refresh them whenever they changed
-this release. From a clean `main` checkout:
+Review [workflow profiles](profiles.md) and build a local preview from
+the exact release. Check the profile inventory, first-run instructions,
+configured suite, independent review and safe cleanup. Preserve the previous
+snapshot for rollback. Do not publish to a live repository as a test.
 
 ```bash
-# Preview what would ship (writes the consumer-form tree for inspection):
-bin/publish-template --out /tmp/template-preview
-
-# Build and push the snapshot to Mpfk/auto-template:
-bin/publish-template --push
+bin/publish-template --ref vX.Y.Z --profile agent --out /tmp/template-preview
 ```
 
-`publish-template` rebuilds the consumer form (rewrites `pr-checks.yml` to the
-`@v1` caller, includes `AGENTS.md`, `.agents/`, shared playbooks, the review
-preflight, and inert Codex assets, drops the hosted reusable workflow and
-dev-only files, and adds the `src/`/`tests/` placeholders) and pushes with
-**your** git credentials. It is a
-local maintainer tool by design — not a CI workflow — because `GITHUB_TOKEN`
-cannot push across repos or modify `.github/workflows/**`, so a CI version would
-require a PAT or a cron. If the template is already current it reports "nothing
-to push" and exits cleanly. Skip this step if only CI logic changed.
+Only after separate authorization, publish that same revision and profile
+with `bin/publish-template --ref vX.Y.Z --profile agent --push`. This local
+maintainer command replaces the template repository with the snapshot.
+It uses your Git credentials. Existing consumer repositories remain intact.
 
 ## Verification
 
@@ -191,8 +168,8 @@ After the tags are pushed, confirm:
 3. `cat .auto-version` on `main` reads the new version.
 4. `CHANGELOG.md` has the new version section with today's date and a non-empty
    entry.
-5. A consumer snapshot preview contains the Codex/shared-core paths and no
-   active Codex workflow or OpenAI credential requirement.
+5. The published snapshot matches its reviewed profile, shared runtime and
+   documentation. The default has no workflows and no OpenAI credential requirement.
 
 ## Breaking changes
 
