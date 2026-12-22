@@ -80,6 +80,10 @@ jobs:
 |------|----------------|-----------------|
 | `reusable-pr-checks.yml` | Upstream `Mpfk/auto`, referenced as `@v1` | When Auto moves the `v1` tag, your next PR runs the new logic automatically |
 
+Auto hosts the same workflow directly on PRs into `main`, producing
+`policy`, `test` and `check-commits`. The standard consumer caller produces
+`checks / policy`, `checks / test` and `checks / check-commits`.
+
 A breaking change to the reusable-workflow interface ships as `v2`; you opt in
 by editing the `uses:` ref. See [`UPGRADING.md`](UPGRADING.md).
 

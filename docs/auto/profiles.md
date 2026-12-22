@@ -74,16 +74,20 @@ dispatcher and verifier as changes to trusted policy.
 ## GitHub-native checks
 
 The thin caller uses `Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1`.
-It preserves the hosted test, policy and commit jobs. It does not transfer
-authority to approve a plan, mark a PR ready, delete a branch or waive an
-external approval. Configure project-specific runtimes in the hosted setup
+It preserves the hosted test, policy and commit jobs, reported as
+`checks / test`, `checks / policy` and `checks / check-commits` for the
+standard caller job ID `checks`. Auto itself runs the same three jobs directly
+in `reusable-pr-checks.yml` on PRs into `main`, including documentation-only
+changes, so its contexts are `test`, `policy` and `check-commits`.
+Approval, readiness, branch cleanup and external approvals remain governed
+by the existing delegation and protection rules. Configure project-specific runtimes in the hosted setup
 and confirm which actions require a human on the selected host.
 
 ## Existing repositories
 
 This change leaves existing installations and live settings untouched. The
-framework source itself retains its local protected PR caller, reusable
-workflow, Copilot setup and manual label sync. It retires event-driven issue
+framework source itself retains its direct, reusable PR Checks workflow,
+Copilot setup and manual label sync. It retires event-driven issue
 handling, automatic branch creation, PR sync, CI-to-label propagation and
 push-triggered label setup. The agent verifies closure and cleans up owned
 branches after merge. No workflow deletes branches by name.
@@ -94,4 +98,9 @@ same change with Actions off and on. Count all workflow runs, skipped and
 cancelled jobs, retries and runner minutes separately. Prove equivalent checks
 before retiring events, keep the previous snapshot for rollback and preserve
 the project's README and history. Never change protections as a side effect of
-choosing a profile. See [upgrading](UPGRADING.md).
+choosing a profile. For hosted PR checks, an authorized owner must verify the
+three effective required contexts and their GitHub Actions app identity against
+reported checks on the current PR head, retain independent approval, and verify
+normal protected eligibility with all checks passing and rejection when a
+required check is missing or failing. Static workflow tests cannot establish
+that live evidence. See [upgrading](UPGRADING.md).

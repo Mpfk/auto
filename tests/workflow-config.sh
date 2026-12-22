@@ -16,7 +16,7 @@ fail() { echo "❌ $1"; FAILED=1; }
 # The active agent owns issue and PR coordination and all post-merge cleanup.
 # No hosted branch creation, broad label writes, or unconditional ref deletion.
 source_workflows="$(find "$WF" -type f \( -name '*.yml' -o -name '*.yaml' \) -exec basename {} \; | LC_ALL=C sort)"
-if [[ "$source_workflows" == $'copilot-setup-steps.yml\nlabels-sync.yml\npr-checks.yml\nreusable-pr-checks.yml' ]] &&
+if [[ "$source_workflows" == $'copilot-setup-steps.yml\nlabels-sync.yml\nreusable-pr-checks.yml' ]] &&
    ! grep -Eq '^  (issues|issue_comment|workflow_run|delete):[[:space:]]*$|deleteRef|createRef' "$WF"/*.yml &&
    grep -Eq '^  workflow_dispatch:' "$WF/labels-sync.yml" &&
    ! grep -Eq '^  (pull_request|push|schedule):' "$WF/labels-sync.yml"; then
@@ -25,42 +25,12 @@ else
   fail "framework still installs coordination triggers or unsafe branch mutations"
 fi
 
-# Hosted compatibility still requires the stable workflow and job names.
-PRC="$WF/pr-checks.yml"
-REUSABLE_PRC="$WF/reusable-pr-checks.yml"
-# The real CI logic lives in a reusable workflow (on: workflow_call) so consumer
-# repos can reference it as `uses: Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1`
-# and receive updates for free via the default GITHUB_TOKEN. pr-checks.yml is a
-# thin caller that keeps the "PR Checks" status name.
-if [ ! -f "$REUSABLE_PRC" ]; then
-  fail "reusable-pr-checks.yml missing (CI logic must live in a reusable workflow)"
+# Auto hosts direct PR checks and exposes the same jobs to remote callers.
+PRC="$WF/reusable-pr-checks.yml"
+if bash "$ROOT/tests/test-protected-checks.sh"; then
+  pass "protected check contexts and remote caller are compatible"
 else
-  if grep -qE '^\s*workflow_call:' "$REUSABLE_PRC"; then
-    pass "reusable-pr-checks.yml is reusable (on: workflow_call)"
-  else
-    fail "reusable-pr-checks.yml must declare 'on: workflow_call'"
-  fi
-  for job in test check-commits policy; do
-    if grep -qE "^  ${job}:" "$REUSABLE_PRC"; then
-      pass "reusable-pr-checks.yml defines job '${job}'"
-    else
-      fail "reusable-pr-checks.yml missing job '${job}'"
-    fi
-  done
-fi
-if [ ! -f "$PRC" ]; then
-  fail "pr-checks.yml missing"
-else
-  if grep -qE 'uses:\s*\./\.github/workflows/reusable-pr-checks\.yml' "$PRC"; then
-    pass "pr-checks.yml is a thin caller of reusable-pr-checks.yml"
-  else
-    fail "pr-checks.yml must call the reusable workflow (uses: ./.github/workflows/reusable-pr-checks.yml)"
-  fi
-  if grep -qE '^\s*name:\s*PR Checks' "$PRC"; then
-    pass "pr-checks.yml keeps the 'PR Checks' status name"
-  else
-    fail "pr-checks.yml must keep the stable name PR Checks"
-  fi
+  fail "protected check context contract failed"
 fi
 
 # --- old workflow files removed ---

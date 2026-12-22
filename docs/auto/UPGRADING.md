@@ -26,8 +26,9 @@ Auto ships two kinds of content, and they upgrade by completely different means.
 
 ### CI logic — upgrades automatically, nothing to do
 
-Your `.github/workflows/pr-checks.yml` is a thin caller that references Auto's
-reusable PR-checks workflow by the floating major tag:
+In a GitHub-native consumer, `.github/workflows/pr-checks.yml` is a thin
+caller that references Auto's reusable PR-checks workflow by the floating
+major tag:
 
 ```yaml
 jobs:
@@ -40,7 +41,15 @@ When Auto cuts a new minor or patch release, it moves the `v1` tag forward. Your
 no action on your part. This is the whole point of the reusable-workflow model:
 PR-checks improvements reach you for free.
 
-You only do something when a **breaking** (major) release lands — see
+Auto itself runs the reusable workflow directly and expects the required
+contexts `policy`, `test` and `check-commits`. The standard remote caller
+continues to report `checks / policy`, `checks / test` and
+`checks / check-commits`. Before relying on hosted protection, have the
+authorized repository owner verify the effective required contexts, GitHub
+Actions app identity and independent approval against actual PR runs. See
+[workflow profiles](profiles.md) for protected eligibility verification.
+
+Breaking changes to the remote caller interface require a major release. See
 [Major upgrades](#major-upgrades-opting-in-to-a-new-major) below.
 
 ### Instruction files — upgrade by manual re-copy (snapshot model)
