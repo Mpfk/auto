@@ -1,0 +1,9 @@
+#!/usr/bin/env python3
+"""Run Auto's single-issue coordinator without leaving files in the project."""
+import sys
+
+sys.dont_write_bytecode = True
+
+from auto_work import main
+
+raise SystemExit(main())

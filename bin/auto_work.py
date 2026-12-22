@@ -1,0 +1,561 @@
+"""Idempotent GitHub lifecycle for a single authorized Auto issue."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.parse import quote
+
+from auto_host import Block, GitHub, adapter_call, outside_checkout, require, verify_origin
+from auto_refs import branch_state, prepare_tree, prove_merge, remove_resources, verify_checkout
+
+
+SCHEMA = 'auto.work/v1'
+READ_ONLY = {'plan', 'review', 'explain'}
+SECTIONS = ('scope', 'research', 'tenets', 'criteria', 'risks', 'tests')
+STATES = {'status/' + s for s in ('draft', 'researching', 'planning', 'ready', 'in-progress', 'review', 'done')}
+HOLDS = {'hold', 'on hold', 'do not merge', 'status/hold', 'status/blocked', 'status/cancelled', 'blocked'}
+CLOSING = re.compile(r'\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?|ing))\s*:?\s+'
+                     r'((?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[^/]+/[^/]+/issues/\d+)', re.I)
+
+
+def check_grant(scope, action):
+    grant = scope.get('grant')
+    require(isinstance(grant, dict) and grant.get('implement') is True
+            and all(grant.get(k) == scope[k] for k in ('repo', 'requester'))
+            and all(grant[k] == scope.get(k) for k in ('issue', 'parent', 'target') if k in grant),
+            'development grant does not cover this requester, target or issue')
+    if action == 'finish' and scope['intent'] == 'implement':
+        require(grant.get('merge') is True and scope.get('merge') is True, 'no merge authority')
+
+
+def task_key(scope, pr):
+    # Include the authorized worktree without publishing private machine paths.
+    fields = [scope['repo'], scope['target'], scope['issue'], scope.get('parent'),
+              pr['number'], pr['head']['sha'], pr['head']['ref'], scope.get('worktree')]
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+def preflight(scope, pr):
+    """Use only the verifier paired with this trusted release, never a PR field or a copied PASS."""
+    command = [str(Path(__file__).resolve().with_name('auto-review-preflight')),
+               '--base', pr['base']['sha'], '--expected-head', pr['head']['sha'],
+               '--expected-base', pr['base']['sha'], '--repo', scope['repo'],
+               '--issue', str(scope['issue']), '--pr', str(pr['number']),
+               '--runner', scope.get('runner', 'local'), '--json']
+    if scope.get('adapter'):
+        command += ['--adapter', str(outside_checkout(scope['adapter']))]
+    if scope.get('risk'):
+        command += ['--risk', scope['risk']]
+    result = subprocess.run(command, capture_output=True, text=True)
+    require(result.stdout.strip(), 'preflight unavailable. Install the matching Auto validation release')
+    try:
+        proof = json.loads(result.stdout)
+    except ValueError:
+        raise Block('incompatible preflight. Install the matching Auto validation release') from None
+    require(isinstance(proof, dict) and proof.get('schema') == 'auto.validation/v1',
+            'expected auto.validation/v1 from the trusted preflight')
+    if result.returncode:
+        proof['preflight'] = 'FAIL'
+    return proof
+
+
+def cleanup(host, scope, pr, before_write=lambda: None):
+    verify_origin(scope['repo'])
+    return remove_resources(host, scope, pr, before_write)
+
+
+def names(item):
+    return {label['name'] for label in item['labels']}
+
+
+def same_pr(scope, pr):
+    number = scope['issue']
+    branch = scope.get('branch', 'issue/' + str(number))
+    require(all((pr[key]['repo'] or {}).get('full_name', '').lower() == scope['repo'].lower()
+                for key in ('base', 'head')), 'foreign or deleted PR repository')
+    require(pr['base']['ref'] == scope['target'] and pr['head']['ref'] == branch,
+            'PR branches differ from the approved scope')
+    body = pr['body'] or ''
+    require(CLOSING.findall(pr['title'] + '\n' + body) == [f'#{number}'],
+            'PR must close exactly its own issue')
+    if scope.get('parent'):
+        require(re.search(r"(?im)^Part of #" + str(scope['parent']) + r"\s*$", body),
+                'missing parent link on PR')
+
+
+def plan_text(scope):
+    plan = scope.get('plan', {})
+    require(isinstance(plan, dict) and all(isinstance(plan.get(k), str) and plan[k].strip() for k in SECTIONS),
+            'Gate 1 requires scope, research, tenets, criteria, risks and tests')
+    detail = '\n\n'.join('## ' + ('Acceptance criteria' if k == 'criteria' else k.capitalize())
+                         + '\n\n' + plan[k] for k in SECTIONS)
+    if scope.get('parent'):
+        detail += '\n\nPart of #' + str(scope['parent'])
+    for dep in scope.get('depends', []):
+        detail += '\n\nDepends on #' + str(dep)
+    return detail
+
+
+def verified_review(host, scope, pr):
+    """Read permissioned GitHub approvals or obtain a fresh result from a host reviewer."""
+    author = pr['user']['login']
+    excluded = {name.lower() for name in (author, scope['writer'], *scope.get('repairers', []))}
+    eligible = {name.lower() for name in scope.get('reviewers', [])} - excluded
+    decisions = {}
+    for review in host.all(f"pulls/{pr['number']}/reviews"):
+        if review['state'] in ('APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'):
+            decisions[review['user']['login'].lower()] = review
+    require(all(r['state'] != 'CHANGES_REQUESTED' for r in decisions.values()),
+            'review still requests changes')
+    for username, review in decisions.items():
+        if username in eligible and review['state'] == 'APPROVED' and review['commit_id'] == pr['head']['sha']:
+            return dict(provider='github', reviewer=username, source=review['html_url'])
+    require(scope.get('review_adapter'), 'independent current-head review required')
+    expected = dict(schema='auto.review/v1', repo=scope['repo'], issue=scope['issue'],
+                    pr=pr['number'], head=pr['head']['sha'], criteria=scope['plan']['criteria'])
+    verdict = adapter_call(scope['review_adapter'], expected)
+    require(all(verdict.get(k) == v for k, v in expected.items())
+            and verdict.get('verdict') == 'PASS' and verdict.get('findings') == []
+            and all(isinstance(verdict.get(k), str) and verdict[k].strip()
+                    for k in ('provider', 'reviewer', 'source'))
+            and verdict['reviewer'].strip().lower() not in excluded,
+            'unverified, stale, self-authored or failing review')
+    return verdict
+
+
+def conditions(host, scope, pr):
+    """Use GitHub's effective decision, including required check sources and repository rules."""
+    owner, repo = scope['repo'].split('/')
+    query = """
+    query($owner:String!, $repo:String!, $pr:Int!) {
+      repository(owner:$owner,name:$repo) {
+        pullRequest(number:$pr) {
+          headRefOid baseRefOid mergeable mergeStateStatus reviewDecision
+          isInMergeQueue isMergeQueueEnabled
+          reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
+        }
+      }
+    }"""
+    state = host.graph(query, owner=owner, repo=repo, pr=pr['number'])['repository']['pullRequest']
+    require(state['headRefOid'] == pr['head']['sha'] and state['baseRefOid'] == pr['base']['sha'],
+            'published head or integration base changed. Refresh validation')
+    threads = state['reviewThreads']
+    require(not threads['pageInfo']['hasNextPage'] and all(t['isResolved'] is True for t in threads['nodes']),
+            'unresolved or incomplete review threads')
+    require(state['reviewDecision'] != 'CHANGES_REQUESTED', 'GitHub requests changes')
+    require(state['mergeable'] == 'MERGEABLE', 'GitHub mergeability unknown or conflicting')
+    return state
+
+
+def update_draft(host, pr, draft):
+    if pr['draft'] == draft:
+        return
+    action = 'convertPullRequestToDraft' if draft else 'markPullRequestReadyForReview'
+    host.graph('mutation($id:ID!){' + action +
+               '(input:{pullRequestId:$id}){pullRequest{id}}}', id=pr['node_id'])
+    require(host.get(f"pulls/{pr['number']}")['draft'] == draft, 'PR readiness change not confirmed')
+
+
+class Work:
+    """Derive the next action from the trusted request and current GitHub records."""
+
+    def __init__(self, scope, host=None):
+        self.scope = scope
+        self.host = host
+        self.actor = None
+        self.result = dict(schema=SCHEMA, repo=scope.get('repo'), issue=scope.get('issue'),
+                           target=scope.get('target'), pr=None, branch=None, head=None, base=None,
+                           merged=False, closed=False, cleanup_complete=False, blocked=None, next='start')
+
+    def run(self, action):
+        try:
+            self.advance(action)
+        except Block as e:
+            self.result.update(blocked=str(e), next='resume')
+        except (KeyError, ValueError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as e:
+            self.result.update(blocked='Incomplete policy, host response or capability (' +
+                               type(e).__name__ + '). Verify inputs and retry', next='resume')
+        return self.result
+
+    def advance(self, action):
+        s = self.scope
+        require(s.get('schema') == SCHEMA, 'expected auto.work/v1 from trusted host')
+        intent = s.get('intent')
+        if intent in READ_ONLY:
+            self.result['next'] = 'read-only'
+            return
+        require(intent in ('draft', 'implement') and all(isinstance(s.get(k), str) and s[k].strip()
+                for k in ('repo', 'requester', 'writer', 'target')), 'missing scoped development grant')
+        check_grant(s, action)
+        if action != 'status':
+            plan_text(s)
+            require(re.fullmatch(r'(?:feat|fix|docs|test|refactor|chore)(?:\([^)]+\))?: .+', s['title'])
+                    and not CLOSING.search(s['title']), 'use a Conventional Commit title without closing links')
+        require(all(type(n) is int and n > 0 for n in s.get('depends', []))
+                and ('parent' not in s or type(s['parent']) is int and s['parent'] > 0), 'invalid dependency')
+        require(all(isinstance(s.get(k, []), list) for k in ('reviewers', 'repairers', 'hold_labels')),
+                'reviewers, repairers and hold_labels must be lists')
+        verify_origin(s['repo'])
+        if not self.host:
+            self.host = GitHub(s['repo'], s.get('transport'))
+        repo = self.host.get('')
+        require(repo['full_name'].lower() == s['repo'].lower(), 'repository identity differs')
+        if s.get('coordinator'):
+            self.actor = self.host.get('/user')['login']
+            require(self.actor == s['coordinator'], 'use the designated coordinator account')
+        self.result['base'] = branch_state(self.host, s['target'])['commit']['sha']
+        if action != 'status':
+            self.check_parent()
+        issue = self.find_issue(action)
+        if not issue:
+            return
+        number = issue['number']
+        s['issue'] = number
+        self.result.update(issue=number, closed=issue['state'] == 'closed')
+        self.branch = s.get('branch', 'issue/' + str(number))
+        self.result.update(branch=self.branch)
+        require(self.branch not in (s['target'], repo['default_branch']) and
+                re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_./-]*', self.branch) and '..' not in self.branch,
+                'invalid or protected task branch')
+        require(number != s.get('parent') and number not in s.get('depends', []), 'cyclic issue assignment')
+        self.check_issue(issue)
+        pr = self.find_pr(number, self.branch)
+        if pr:
+            self.result.update(pr=pr['number'], head=pr['head']['sha'])
+            self.check_holds(pr)
+            if pr['merged']:
+                self.complete(pr, action == 'finish' and intent == 'implement')
+                return
+            require(pr['state'] == 'open', 'PR closed without a merge. Do not recreate the branch')
+        require(not self.result['closed'], 'issue already closed. Verify scope before proceeding')
+        self.dependencies()
+        if action == 'status':
+            self.result['next'] = 'validate' if pr else 'start'
+            return
+        plan = plan_text(s)
+        decision = 'Gate 1 approved for the plan on this issue.'
+        if issue.get('body') != plan:
+            decision += '\n\n' + plan
+        self.record(number, 'plan', decision)
+        if action == 'start':
+            self.label(issue, 'in-progress')
+            self.start_branch(pr)
+            self.result['next'] = 'validate' if pr else 'develop'
+        elif action == 'draft':
+            self.draft(issue, pr)
+        else:
+            require(pr, 'open a linked draft PR first')
+            self.finish(issue, pr)
+
+    def check_parent(self):
+        number = self.scope.get('parent')
+        if number is not None:
+            parent = self.host.get(f'issues/{number}')
+            self.check_issue(parent)
+            require(parent['number'] == number and parent['state'] == 'open',
+                    'parent closed or changed. Preserve the child for reconciliation')
+
+    def write(self, method, path, data=None):
+        self.check_parent()
+        return self.host.write(method, path, data)
+
+    def set_draft(self, pr, draft):
+        self.check_parent()
+        update_draft(self.host, pr, draft)
+
+    def check_holds(self, item):
+        held = HOLDS | {name.lower() for name in self.scope.get('hold_labels', [])}
+        require(not {name.lower() for name in names(item)} & held, 'explicit hold or cancellation')
+
+    def check_issue(self, issue):
+        require('pull_request' not in issue and issue.get('state_reason') != 'not_planned',
+                'missing or cancelled implementation issue')
+        self.check_holds(issue)
+
+    def find_issue(self, action):
+        s = self.scope
+        if 'issue' in s:
+            require(type(s['issue']) is int and s['issue'] > 0, 'invalid issue number')
+            issue = self.host.get(f"issues/{s['issue']}")
+            require(issue['number'] == s['issue'], 'issue identity mismatch')
+            return issue
+        require(re.fullmatch(r'(?:feat|fix|docs|test|refactor|chore)(?:\([^)]+\))?: .+', s['title']),
+                'use a Conventional Commit title')
+        existing = [x for x in self.host.all('issues', state='all') if 'pull_request' not in x and
+                    x['title'].strip().casefold() == s['title'].strip().casefold()]
+        require(len(existing) <= 1, 'ambiguous issue. Supply the approved issue number')
+        if existing:
+            return existing[0]
+        if action == 'status':
+            return None
+        require(action == 'start', 'create or resolve the issue with start')
+        created = self.write('POST', 'issues', {'title': s['title'], 'body': plan_text(s)})
+        found = self.host.get(f"issues/{created['number']}")
+        require(found['title'] == s['title'], 'created issue not confirmed')
+        return found
+
+    def find_pr(self, number, branch):
+        owner = self.scope['repo'].split('/')[0]
+        matches = self.host.all('pulls', state='all', head=owner + ':' + branch)
+        require(len(matches) <= 1, 'branch reused or PR ambiguous')
+        if not matches:
+            return None
+        pr = self.host.get(f"pulls/{matches[0]['number']}")
+        spec = self.scope if number == self.scope['issue'] else {
+            'repo': self.scope['repo'], 'issue': number, 'target': self.scope['target'], 'branch': branch}
+        same_pr(spec, pr)
+        return pr
+
+    def dependencies(self):
+        for dep in self.scope.get('depends', []):
+            require(type(dep) is int and dep > 0, 'invalid dependency')
+            issue = self.host.get(f'issues/{dep}')
+            self.check_issue(issue)
+            pr = self.find_pr(dep, 'issue/' + str(dep))
+            require(pr and issue['state'] == 'closed', f'waiting for dependency #{dep}')
+            prove_merge(self.host, pr, self.scope['target'])
+
+    def label(self, item, phase):
+        path = f"issues/{item['number']}"
+        label = 'status/' + phase
+        if label not in names(item):
+            if self.scope.get('manage_labels') is True:
+                definitions = self.host.all('labels')
+                if not any(x['name'] == label for x in definitions):
+                    colors = {'in-progress': 'D69E2E', 'review': '805AD5', 'done': '2F855A'}
+                    self.write('POST', 'labels', {'name': label, 'color': colors[phase]})
+                    require(any(x['name'] == label for x in self.host.all('labels')),
+                            'new managed label not confirmed')
+            self.write('POST', path + '/labels', {'labels': [label]})
+        for old in (names(item) & STATES) - {label}:
+            self.write('DELETE', path + '/labels/' + quote(old, safe=''))
+        updated = self.host.get(path)
+        self.check_holds(updated)
+        require(names(updated) & STATES == {label}, 'managed label change not confirmed')
+
+    def comment(self, number, key):
+        if not self.actor:
+            self.actor = self.host.get('/user')['login']
+        marker = f'<!-- auto/{key}/v1 -->\n'
+        matches = [c for c in self.host.all(f'issues/{number}/comments')
+                   if c['user']['login'] == self.actor and (c['body'] or '').startswith(marker)]
+        require(len(matches) <= 1, 'duplicate managed records. Reconcile before resuming')
+        return (matches[0] if matches else {}), marker
+
+    def record(self, number, key, text):
+        current, marker = self.comment(number, key)
+        body = marker + text
+        if current.get('body') == body:
+            return
+        if current:
+            self.write('PATCH', f"issues/comments/{current['id']}", {'body': body})
+        else:
+            self.write('POST', f'issues/{number}/comments', {'body': body})
+        require(self.comment(number, key)[0].get('body') == body, 'record not confirmed')
+
+    def start_branch(self, pr):
+        matches = [b for b in self.host.all('branches') if b['name'] == self.branch]
+        if not matches:
+            require(not pr and 'branch' not in self.scope, 'missing published or host-managed branch')
+            self.write('POST', 'git/refs', dict(ref='refs/heads/' + self.branch, sha=self.result['base']))
+        state = branch_state(self.host, self.branch)
+        require(state['protected'] is False, 'task branch protected')
+        head = state['commit']['sha']
+        require(not pr or pr['head']['sha'] == head, 'published head changed')
+        self.result['head'] = head
+        prepare_tree(self.scope, self.branch, head, self.check_parent)
+
+    def draft(self, issue, pr):
+        s = self.scope
+        head = branch_state(self.host, self.branch)['commit']['sha']
+        if not pr:
+            summary = s.get('summary', '').strip()
+            require(summary and not CLOSING.search(summary), 'supply PR evidence without closing references')
+            body = f"Closes #{issue['number']}"
+            if s.get('parent'):
+                body += f"\n\nPart of #{s['parent']}"
+            data = dict(title=s['title'], head=self.branch, base=s['target'], draft=True,
+                        body=body + '\n\n' + summary)
+            self.write('POST', 'pulls', data)
+            pr = self.find_pr(issue['number'], self.branch)
+        require(pr and pr['state'] == 'open' and pr['head']['sha'] == head, 'draft head not confirmed')
+        self.set_draft(pr, True)
+        if s.get('summary') and s['summary'] not in pr['body']:
+            self.record(pr['number'], 'summary', s['summary'])
+        for item in (issue, pr):
+            self.label(item, 'in-progress')
+        self.result.update(pr=pr['number'], head=head, next='validate')
+
+    def refresh(self, pr):
+        updated = self.host.get(f"pulls/{pr['number']}")
+        same_pr(self.scope, updated)
+        require(updated['state'] == 'open' and updated['number'] == pr['number']
+                and updated['head']['sha'] == pr['head']['sha']
+                and updated['base']['sha'] == pr['base']['sha']
+                and branch_state(self.host, self.scope['target'])['commit']['sha'] == pr['base']['sha'],
+                'PR or base changed. Resume with fresh checks')
+        self.check_holds(updated)
+        issue = self.host.get(f"issues/{self.scope['issue']}")
+        self.check_issue(issue)
+        require(issue['state'] == 'open', 'issue closed before merge')
+        return updated
+
+    def finish(self, issue, pr):
+        s = self.scope
+        identity = dict(repo=s['repo'], issue=issue['number'], pr=pr['number'],
+                        head=pr['head']['sha'], base=pr['base']['sha'])
+        state = conditions(self.host, s, pr)
+        if state['isInMergeQueue']:
+            self.result.update(next='await-merge')
+            return
+        try:
+            self.refresh(pr)
+            verify_checkout(s, pr)
+            self.check_parent()
+            proof = preflight(s, pr)
+            self.result['validation'] = proof
+            require(proof.get('schema') == 'auto.validation/v1'
+                    and proof.get('coverage') == 'complete' and proof.get('tested_tree') and proof.get('policy')
+                    and all(proof.get(k) == v for k, v in identity.items())
+                    and proof.get('overall') == proof.get('preflight') == 'PASS'
+                    and proof.get('missing') == proof.get('errors') == []
+                    and isinstance(proof.get('required'), list) and proof['required'],
+                    'missing, failed or stale validation evidence')
+            if s['intent'] == 'draft':
+                self.set_draft(pr, True)
+                self.result.update(next='draft')
+                return
+            review = verified_review(self.host, s, pr)
+        except Block:
+            self.set_draft(pr, True)
+            raise
+        for item in (issue, pr):
+            self.label(item, 'review')
+        pr = self.refresh(pr)
+        self.set_draft(pr, False)
+        pr = self.refresh(pr)
+        state = conditions(self.host, s, pr)
+        self.external(state)
+        text = (f"## Review: PASS\n- Provider: `{review['provider']}`\n"
+                f"- Reviewed head SHA: `{identity['head']}`\n- Preflight: `PASS`\n"
+                f"- Finding links: `None`\n- Reviewer: {review['reviewer']} ({review['source']})\n"
+                f"- PR #{pr['number']} from `{s['repo']}:{self.branch}` into `{s['target']}` "
+                f"at `{identity['base']}`\n- Checks: {', '.join(proof['required'])}\n"
+                f"- Tested tree: `{proof['tested_tree']}`\n- Policy: `{proof['policy']}`\n"
+                f"- Criteria: {s['plan']['criteria']}\n\nGate 2 passed for this revision.")
+        self.record(issue['number'], 'gate2', text + '\n\n' + self.binding(pr))
+        self.dependencies()
+        try:
+            require(verified_review(self.host, s, pr) == review, 'review changed. Recheck Gate 2')
+        except Block:
+            self.set_draft(pr, True)
+            raise
+        pr = self.refresh(pr)
+        require(pr['draft'] is False, 'PR returned to draft')
+        state = conditions(self.host, s, pr)
+        self.external(state)
+        if state['isMergeQueueEnabled']:
+            self.check_parent()
+            self.host.graph("""
+            mutation($id:ID!, $head:GitObjectID!) {
+              enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { clientMutationId }
+            }""", id=pr['node_id'], head=identity['head'])
+            require(conditions(self.host, s, pr)['isInMergeQueue'], 'queue admission not confirmed')
+            self.result.update(next='await-merge')
+            return
+        method = s.get('method', 'squash')
+        require(method in ('merge', 'squash', 'rebase'), 'invalid merge method')
+        payload = dict(sha=identity['head'], merge_method=method)
+        if method != 'rebase':
+            payload['commit_title'] = s['title']
+        self.write('PUT', f"pulls/{pr['number']}/merge", payload)
+        merged = self.host.get(f"pulls/{pr['number']}")
+        same_pr(s, merged)
+        require(merged['head']['sha'] == identity['head'], 'merged head differs from review')
+        self.complete(merged, True)
+
+    @staticmethod
+    def external(state):
+        require(state['reviewDecision'] in ('APPROVED', None), 'GitHub approval required')
+        require(state['mergeStateStatus'] == 'CLEAN', 'GitHub checks or protections unresolved')
+        require(state['isInMergeQueue'] is False, 'PR is already queued')
+
+    def binding(self, pr):
+        return '<!-- auto/owned/' + task_key(self.scope, pr) + ' -->'
+
+    def complete(self, pr, mutate):
+        s = self.scope
+        prove_merge(self.host, pr, s['target'])
+        self.result.update(merged=True, next='cleanup')
+        number = s['issue']
+        issue = self.host.get(f'issues/{number}')
+        self.check_issue(issue)
+        gate, _ = self.comment(number, 'gate2')
+        bound = gate.get('body', '').endswith(self.binding(pr))
+        key = 'cleanup-' + str(pr['number']) + '-' + pr['head']['sha']
+        prior, marker = self.comment(number, key)
+        complete = prior.get('body', '').startswith(marker + 'Complete.')
+        self.result.update(closed=issue['state'] == 'closed')
+        if issue['state'] != 'closed':
+            # A lost close response may leave no cleanup record. Read the timeline
+            # before retrying so a human reopening always wins over a retry.
+            reason = 'issue reopened after merge. Preserve the new work'
+            require(not prior and issue.get('state_reason') != 'reopened', reason)
+            for event in self.host.all(f'issues/{number}/events'):
+                if event['event'] == 'reopened':
+                    require(event.get('created_at') and pr.get('merged_at')
+                            and event['created_at'] < pr['merged_at'], reason)
+        if complete:
+            require(not any(x['name'] == self.branch for x in self.host.all('branches')),
+                    'branch reappeared after cleanup. Preserve the new work')
+        if mutate:
+            require(bound, 'missing coordinator record for this exact task. Verify ownership before cleanup')
+            if issue['state'] != 'closed':
+                self.write('PATCH', f'issues/{number}', dict(state='closed', state_reason='completed'))
+                issue = self.host.get(f'issues/{number}')
+            require(issue['state'] == 'closed', 'issue closure not confirmed')
+            self.result.update(closed=True)
+            for item in (issue, pr):
+                self.label(item, 'done')
+        if complete:
+            require(bound and self.result['closed'] and
+                    (mutate or all(names(x) & STATES == {'status/done'} for x in (issue, pr))),
+                    'verify the original coordinator, closed issue and labels')
+            self.result.update(cleanup_complete=True, next='done')
+            return
+        if not mutate:
+            return
+        try:
+            def authorized():
+                self.check_parent()
+                fresh = self.host.get(f'issues/{number}')
+                self.check_issue(fresh)
+                require(fresh['state'] == 'closed', 'issue reopened during cleanup')
+            authorized()
+            resources = cleanup(self.host, s, pr, authorized)
+        except Block as e:
+            self.record(number, key, f"Pending after merge of #{pr['number']}. {e}")
+            raise
+        details = ', '.join(name + ' ' + status for name, status in resources.items())
+        self.record(number, key, f"Complete. Merged #{pr['number']} at `{pr['merge_commit_sha']}`. "
+                    f"Issue closed. Cleanup verified ({details}).")
+        self.result.update(cleanup_complete=True, next='done')
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Advance one authorized Auto issue using verified GitHub state')
+    parser.add_argument('action', choices=['status', 'start', 'draft', 'finish'])
+    parser.add_argument('--scope', required=True, help='trusted absolute host scope file, or - for host stdin')
+    args = parser.parse_args()
+    try:
+        raw = sys.stdin.read() if args.scope == '-' else outside_checkout(args.scope).read_text()
+        scope = json.loads(raw)
+        require(isinstance(scope, dict), 'scope must be an object')
+        result = Work(scope).run(args.action)
+    except (Block, OSError, ValueError) as e:
+        result = {'schema': SCHEMA, 'blocked': str(e) if isinstance(e, Block) else 'invalid scope file'}
+    print(json.dumps(result, sort_keys=True))
+    return 1 if result['blocked'] else 0
