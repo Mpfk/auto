@@ -150,6 +150,7 @@ class Coordination(unittest.TestCase):
             self.assertTrue(close()["closed"])
             self.assertTrue(close()["closed"])
             self.assertEqual(gh.closes, 1)
+            self.assertEqual(sorted(t["name"] for t in gh.parent["labels"]), ["custom", "status/done"])
 
     def test_packaged_and_native_rules_match_without_writing_to_target(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -183,7 +184,7 @@ class Coordination(unittest.TestCase):
 class FakeGitHub:
     def __init__(self):
         self.notes, self.tickets, self.closes = [], [], 0
-        self.parent = dict(state="open", body="- [ ] #1\n- [ ] #2", labels=[])
+        self.parent = dict(state="open", body="- [ ] #1\n- [ ] #2", labels=[{"name":"custom"}, {"name":"status/in-progress"}])
 
     def all(self, path, **params):
         return self.tickets if path == "issues" else self.notes
@@ -192,7 +193,11 @@ class FakeGitHub:
         return dict(sha="head") if path == "commits/main" else self.parent.copy()
 
     def write(self, method, path, data):
-        if method == "POST" and path.endswith("/comments"):
+        if method == "POST" and path == "issues/4/labels":
+            self.parent["labels"].extend({"name": name} for name in data["labels"])
+        elif method == "DELETE" and path == "issues/4/labels/status%2Fin-progress":
+            self.parent["labels"].remove({"name":"status/in-progress"})
+        elif method == "POST" and path.endswith("/comments"):
             self.notes.append(dict(user=dict(login="sam"), **data))
         elif method == "POST" and path == "issues":
             self.tickets.append(dict(number=12, state="open", **data))

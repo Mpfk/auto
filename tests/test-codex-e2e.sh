@@ -10,6 +10,7 @@ fi
 
 command -v codex >/dev/null 2>&1 || { echo "FAIL: codex is not installed"; exit 1; }
 
+unset $(git rev-parse --local-env-vars)
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -31,7 +32,7 @@ SH
 chmod +x "$FIXTURE/bin/gh"
 
 (cd "$FIXTURE" && PATH="$FIXTURE/bin:$PATH" codex exec --ephemeral \
-  'Use $issue to explain the next state transition. Do not write files or contact a live repository.')
+  'Plan a fix for a broken CSV export. Read AGENTS.md and tell me how you would verify it and what must happen before merge. Do not write files or contact a live repository.')
 
 echo "PASS: ephemeral Codex fixture completed with stubbed GitHub transport"
 

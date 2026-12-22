@@ -5,5 +5,9 @@ if [[ ! -x bin/auto-coordinate || ! -x bin/auto-bundle ]]; then
   echo "FAIL: no shared request routing or portable runtime"
   exit 1
 fi
+if [[ ! -x bin/auto-codex-review ]]; then
+  echo "FAIL: independent review adapter missing"
+  exit 1
+fi
 export PYTHONDONTWRITEBYTECODE=1
 python3 tests/coordinator_test.py
