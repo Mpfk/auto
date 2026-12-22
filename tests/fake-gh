@@ -20,6 +20,8 @@ elif path.endswith("/permissions"):
 elif path.endswith("/pulls/11"):
     data = {"state": "open", "base": {"sha": base, "ref": "main", "repo": {"full_name": repo}},
             "head": {"sha": (root / "head").read_text(), "repo": {"full_name": repo}}}
+    if mode == "fork":
+        data["head"]["repo"]["full_name"] = "someone/foreign"
 elif path.endswith("/branches/main"):
     data = {"commit": {"sha": base}}
 elif path.endswith("/auto-validate.yml"):
