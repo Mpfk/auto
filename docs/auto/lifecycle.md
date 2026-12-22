@@ -141,15 +141,52 @@ verified merge, closed issue and completed cleanup finish the child.
    it. A changed or divergent ref, incomplete host evidence or failed
    validation stops submission. Required Actions validation that cannot
    authorize the live revision must wait for the host snapshot to catch up.
-   If GitHub reports `BEHIND`, run the reported
-   `gh pr update-branch <PR> --repo <repo>` command with authorization,
-   check out the new head and repeat validation and independent review.
+   If GitHub reports `BEHIND`, follow the protected-update procedure below.
    Auto preserves branch protection and queue requirements.
 6. **Complete.** Verify the merged PR and resulting commit on the intended
    target, including squash and rebase outcomes. Match the coordinator's
    original task record before closing the resolved issue or deleting
    anything. Reconcile the issue and PR to `status/done`. GitHub already
    closes a merged PR. Preserve its history.
+
+## Protected topic updates
+
+A strict up-to-date requirement may block a PR after a sibling merges.
+The default GitHub branch update creates a merge commit that can violate
+Conventional Commit or test-first history rules. Auto reports the pinned live
+target and published topic head and stops for an authorized manual update.
+
+The coordinator must confirm that rewriting the topic is permitted by the
+requester, repository rules and the project's history and signing policy,
+that the branch is private to the task, and that no other writer is active.
+Declare `grant.rewrite: true`, `shared: false` and one trusted
+`protected_update` value in the scope. Auto checks for a protected topic,
+dependent PRs and ref movement before reporting commands.
+
+- `hosted-rebase` permits the reported
+  `gh pr update-branch <PR> --repo <repo> --rebase` command when the host
+  confirms the hosted rewrite meets all project requirements.
+- `signed-local` is the route for projects requiring locally signed commits,
+  including Auto. From the clean assigned topic checkout, verify the origin
+  and confirm local HEAD equals the inspected published topic head. Fetch
+  the target and topic and confirm both still equal the reported SHAs.
+  Rebase with `git rebase --gpg-sign <pinned-base>`. Stop on conflicts
+  and reconcile with the coordinator. Inspect the rewritten commits,
+  signatures, test-first history, scope and integration checks. Immediately
+  before publishing, recheck both live refs, all holds, branch rules and the
+  exclusive writer assignment. With explicit rewrite authorization, publish
+  using `git push --force-with-lease=refs/heads/<topic>:<inspected-head> origin HEAD:refs/heads/<topic>`.
+  The lease must contain the original inspected head. Stop and reconcile
+  if the lease fails or either ref moves.
+
+Recheck the inspected refs and holds immediately before either route. A
+hosted update command does not expose an explicit topic lease, so the
+coordinator must ensure exclusive writing and reconcile any competing
+change. If authorization, policy or ownership is uncertain, stop for
+coordination. Auto performs no automatic rewrite or push. After any changed
+head, confirm the new published head, validate its current integration
+tree and obtain independent review of that exact head before resuming
+`finish`. Existing protection and merge queue rules still apply.
 
 ## Cleanup and retries
 

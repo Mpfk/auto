@@ -573,9 +573,41 @@ class Work:
         self.complete(merged, True)
 
     def require_updated_branch(self, state, pr):
-        require(state['mergeStateStatus'] != 'BEHIND',
-                f"Protected topic branch must be updated: gh pr update-branch {pr['number']} "
-                f"--repo {self.scope['repo']}. Check out the new head and repeat validation and independent review")
+        if state['mergeStateStatus'] != 'BEHIND':
+            return
+        s = self.scope
+        base, head = self.result['base'], pr['head']['sha']
+        command = f"gh pr update-branch {pr['number']} --repo {s['repo']}"
+        reason = (f"Protected topic update required for {pr['head']['ref']} at {head} "
+                  f"against {s['target']} at {base}. "
+                  f"The default {command} creates a merge commit. ")
+        require(state['isInMergeQueue'] is False,
+                reason + 'PR queue admission must be reconciled before any update')
+        mode = s.get('protected_update')
+        require(s['grant'].get('rewrite') is True and s.get('shared') is False
+                and mode in ('hosted-rebase', 'signed-local'),
+                reason + 'Obtain explicit rewrite authorization and confirm private branch and update policy')
+        name = pr['head']['ref']
+        require(not self.host.all('pulls', state='open', base=name),
+                reason + 'Topic branch has dependent PRs. Reconcile with the coordinator')
+        self.refresh(pr)
+        topic = branch_state(self.host, name)
+        require(topic['protected'] is False and topic['commit']['sha'] == head,
+                reason + 'Topic branch is protected or changed. Reconcile before any update')
+        self.before_write()
+        verify_live_refs(self.host, s, pr, base)
+        instructions = ('Recheck both pinned refs, holds and rewrite permission immediately before updating. '
+                        'Stop on movement or conflicts. ')
+        if mode == 'hosted-rebase':
+            instructions += f'Authorized hosted update: {command} --rebase. '
+        else:
+            ref = 'refs/heads/' + name
+            instructions += (f'From the clean inspected topic checkout, fetch the pinned target and run '
+                             f'git rebase --gpg-sign {base}. Verify rewritten commits, signatures and checks. '
+                             f'Recheck the refs before publishing with git push '
+                             f'--force-with-lease={ref}:{head} origin HEAD:{ref}. ')
+        raise Block(reason + instructions +
+                    'Check out the new head and repeat validation and independent review')
 
     def external(self, state, pr):
         self.require_updated_branch(state, pr)
