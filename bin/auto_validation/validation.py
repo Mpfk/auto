@@ -11,7 +11,7 @@ import subprocess
 import time
 import uuid
 
-from .actions import Actions, WORKFLOW_PATH
+from .actions import Actions, FailedRun, Unavailable, WORKFLOW_PATH
 from .policy import DOCS, digest, policy_for, require
 
 
@@ -183,12 +183,26 @@ class Validation:
                    and any("github-actions" in c["providers"] for c in self.checks.values())
                    and self.repo.exists(WORKFLOW_PATH))
         if enabled:
-            self.action = Actions(self.identity)
-            self.action.authorize()
-            hosted = self.action.lookup()
-            if hosted:
-                self.accept([hosted])
-                self.has_run = True
+            # Inspect previous runs even if the workflow was subsequently
+            # disabled. Never turn an observed failure into runner unavailability.
+            candidate = Actions(self.identity)
+            try:
+                candidate.authorize()
+                hosted = candidate.lookup()
+            except Unavailable as error:
+                result["availability"]["github-actions"] = str(error)
+            except FailedRun as error:
+                result["overall"] = "FAIL"
+                result["errors"].append(str(error))
+                return
+            else:
+                if candidate.state == "active":
+                    self.action = candidate
+                else:
+                    result["availability"]["github-actions"] = candidate.state
+                if hosted:
+                    self.accept([hosted])
+                    self.has_run = True
         missing = self.collect()
         if result["errors"]:
             return

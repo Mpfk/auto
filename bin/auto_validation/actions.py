@@ -12,6 +12,14 @@ WORKFLOW = "auto-validate.yml"
 WORKFLOW_PATH = ".github/workflows/" + WORKFLOW
 
 
+class Unavailable(ValueError):
+    """Optional transport is missing. This is not a test result."""
+
+
+class FailedRun(ValueError):
+    """GitHub reports a failed validation attempt on this revision."""
+
+
 class Actions:
     def __init__(self, identity):
         self.identity = identity
@@ -20,7 +28,7 @@ class Actions:
         self.workflow = "/actions/workflows/" + WORKFLOW
         self.comments = f"/issues/{identity['pr']}/comments"
         self.key = digest(dict(repo=self.repo.lower(), pr=identity["pr"], head=identity["head"],
-                               base=identity["base"], policy=identity["policy"], workflow=WORKFLOW))
+                               base=identity["base"], policy=identity["policy"], risk=identity["risk"], workflow=WORKFLOW))
         self.intent = "<!-- auto:validation-dispatch:" + self.key + " -->"
 
     def api(self, path, payload=None, pages=False, raw=False):
@@ -29,9 +37,13 @@ class Actions:
             command += ["--paginate", "--slurp"]
         if payload:
             command += ["--method", "POST", "--input", "-"]
-        result = subprocess.run(command, input=json.dumps(payload).encode() if payload else None,
-                                capture_output=True, timeout=45)
-        require(result.returncode == 0, f"GitHub API lookup or write failed at {path}. Reconcile before retry.")
+        try:
+            result = subprocess.run(command, input=json.dumps(payload).encode() if payload else None,
+                                    capture_output=True, timeout=45)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise Unavailable(f"Actions transport unavailable: {error}") from error
+        if result.returncode:
+            raise Unavailable(f"GitHub API lookup or write failed at {path}. Reconcile before retry.")
         if raw:
             return result.stdout
         return json.loads(result.stdout) if result.stdout.strip() else None
@@ -47,8 +59,8 @@ class Actions:
                 "Actions requires a current same-repository PR targeting the trusted default branch")
         workflow = self.api(self.workflow)
         self.workflow_id = workflow["id"]
-        require(workflow["state"] == "active" and workflow["path"] == WORKFLOW_PATH,
-                f"Check that the trusted {WORKFLOW} is active")
+        require(workflow["path"] == WORKFLOW_PATH, "Unexpected Actions workflow path")
+        self.state = workflow["state"]
         self.writable = repo.get("permissions", {}).get("push") is True
 
     def lookup(self):
@@ -67,6 +79,8 @@ class Actions:
                 "Actions run has a different workflow, repository or trusted revision")
         run_id, attempt = run["id"], run["run_attempt"]
         require(run["status"] == "completed", f"Waiting for Actions run {run_id} attempt {attempt}")
+        if run["conclusion"] == "failure":
+            raise FailedRun(f"Actions run {run_id} attempt {attempt} reported failure. Diagnose before retry.")
         require(run["conclusion"] == "success", f"Actions run {run_id} concluded {run['conclusion']}. Inspect before retry.")
         root = f"/actions/runs/{run_id}"
         jobs = self.api(root + f"/attempts/{attempt}/jobs")["jobs"]
@@ -91,13 +105,13 @@ class Actions:
         return [c["id"] for page in pages for c in page if self.intent in (c["body"] or "")]
 
     def dispatch(self, missing):
-        require(self.writable and self.api("/actions/permissions")["enabled"] is True,
+        require(self.state == "active" and self.writable and self.api("/actions/permissions")["enabled"] is True,
                 "Actions disabled or dispatch permission missing")
         require(not self.intents(), f"Waiting to reconcile Actions intent {self.key}. Do not redispatch.")
         comment = self.api(self.comments, {"body": self.intent + "\nAuto requested validation for "
                                            + self.identity["head"] + " against " + self.identity["base"] + "."})
         require(self.intents() == [comment["id"]], "Ambiguous dispatch ownership. Reconcile before retrying.")
-        inputs = {key: str(self.identity[key]) for key in ("pr", "head", "base", "policy")}
+        inputs = {key: str(self.identity[key]) for key in ("pr", "head", "base", "policy", "risk")}
         inputs.update(request_id=self.key, checks=json.dumps(sorted(missing), separators=(",", ":")))
         result = self.api(self.workflow + "/dispatches", {"ref": self.branch, "inputs": inputs})
         return {"request_id": self.key, "run_id": (result or {}).get("workflow_run_id")}
