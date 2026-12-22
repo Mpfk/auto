@@ -14,7 +14,7 @@ class CleanupOwner(unittest.TestCase):
     def setUp(self):
         sandbox = tempfile.TemporaryDirectory()
         self.addCleanup(sandbox.cleanup)
-        self.root = Path(sandbox.name)
+        self.root = Path(sandbox.name).resolve()
         here = Path.cwd()
         self.addCleanup(os.chdir, here)
         os.chdir(self.root)
