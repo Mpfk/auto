@@ -24,8 +24,8 @@ body:
       label: Execution Mode
       description: Choose how this issue should be driven.
       options:
-        - github-native (labels, assignees, PR events)
-        - chat-orchestrated (manual orchestrator conversation)
+        - agent (local or cloud)
+        - github-native (hosted checks)
     validations:
       required: true
 
@@ -89,4 +89,9 @@ body:
     id: acceptance-criteria
     attributes:
       label: Acceptance Criteria
-      description: Specific, testable criteria for completion.
+      description: Specific criteria and evidence, including project tenets and combined acceptance for a parent.
+  - type: textarea
+    id: coordination
+    attributes:
+      label: Coordination
+      description: Link the parent or children, dependencies, writer, allowed paths and any explicit hold.

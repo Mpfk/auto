@@ -1,10 +1,22 @@
 # Upgrading Auto
 
+Automatic CI updates below apply only to existing `@v1` callers and the
+`github-native` profile. The `agent` and `on-demand` profiles have no reusable
+caller. Changing the validation mode cannot remove an event trigger. New
+profiles are previews until separately published.
+
+Before migrating, inventory triggers, required check names and app IDs, branch
+rules, merge queues, external deployments and approvals. Rehearse equivalent
+coverage and recovery on a disposable copy. Preserve the previous snapshot,
+configuration, plugin and rules. Obtain separate authorization for production
+workflow and protection changes. Roll back the snapshot and its matching
+configuration together if coverage, review, cleanup or recovery regresses.
+
 This document explains how a consumer repo upgrades Auto, what counts as a
 breaking change, and how breaking changes are signaled.
 
 For the general release process (versioning, tagging, CHANGELOG), see
-[release-process.md](release-process.md).
+[release-process.md](https://github.com/Mpfk/auto/blob/main/docs/auto/release-process.md).
 
 ---
 
@@ -226,7 +238,7 @@ Complete all four steps before publishing the release:
 - [ ] **Bump the MAJOR version** in `.auto-version` (reset MINOR and PATCH to `0`).
 - [ ] **Create a new floating major tag** (`v2`, `v3`, …) rather than moving the
   existing one, so `@v1` consumers are not upgraded silently. See
-  [release-process.md](release-process.md#breaking-changes).
+  [release-process.md](https://github.com/Mpfk/auto/blob/main/docs/auto/release-process.md#breaking-changes).
 
 Do not publish the release until all four items are checked. A breaking release
 that ships without migration steps is a support incident waiting to happen.

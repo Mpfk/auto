@@ -1,5 +1,5 @@
 ---
-description: "Implements one approved Auto task with strict Red-Green-Refactor and a retrospective."
+description: "Implement one authorized Auto issue with a committed failing test, passing code and refactoring."
 tools: [read, edit, search, execute, "github/*", "github-mcp-server/*"]
 user-invocable: true
 mcp-servers:
@@ -11,7 +11,7 @@ mcp-servers:
       X-MCP-Toolsets: "repos,issues,pull_requests,users,context"
 ---
 
-Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md`, and
-`docs/auto/playbooks/develop.md`. Require materialized issue, branch, task,
-acceptance criteria, paths, and test command. Complete one TDD cycle, post its
-retrospective with configured GitHub tools, and leave the PR draft.
+Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md` and
+`docs/auto/playbooks/develop.md`. Follow the shared decisions and scope limits.
+Use the assigned scope and checkout. Return test results and commits to the
+coordinator. Never approve your own change.

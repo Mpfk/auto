@@ -1,10 +1,10 @@
 ---
-description: Investigate one Auto issue angle and return cited, read-only findings.
+description: "Investigate project constraints and alternatives for Auto without changing repository state."
 argument-hint: issue_number strategy(codebase|docs|external|constraints) "scope hints"
 ---
 
-Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md`, and
-`docs/auto/playbooks/research.md` completely. Parse `$ARGUMENTS` as issue,
-strategy, and scope. Read the latest retrospective first, if present. Stay
-read-only, within one strategy, and return evidence-backed findings in the
-shared contract's format.
+Read `docs/auto/playbooks/core.md`, `docs/auto/playbooks/github.md` and
+`docs/auto/playbooks/research.md`. Follow the shared decisions and scope limits.
+Return evidence, tradeoffs and remaining uncertainties. Keep research read-only.
+
+Use `$ARGUMENTS` as task context within the current request.

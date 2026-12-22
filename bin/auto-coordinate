@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""Route trusted requests and coordinate independent Auto work on GitHub."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import sys
+from urllib.parse import quote
+
+sys.dont_write_bytecode = True
+BIN = Path(__file__).resolve().parent
+ROOT = BIN.parent
+CONTRACT = "AUTO-CORE-v2"
+EVENT = "<!-- auto.assignment/v1 "
+REPO = re.compile(r"[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def external(path):
+    p = Path(path).resolve(strict=True)
+    require(p.is_file() and Path.cwd().resolve() not in p.parents and ROOT not in p.parents,
+            "use trusted inputs outside the checkout and runtime")
+    if any((root / ".git").exists() for root in (Path.cwd(), *Path.cwd().parents)):
+        require(subprocess.check_output(["git", "rev-parse", "--is-inside-work-tree"],
+                                        text=True).strip() == "true", "unverified checkout")
+        from auto_host import outside_checkout
+        outside_checkout(str(p))
+    return p
+
+
+def read(path):
+    value = json.loads(external(path).read_text())
+    require(isinstance(value, dict), "expected a JSON object")
+    return value
+
+
+def route(req):
+    require(req.get("schema") == "auto.request/v1", "incompatible request schema")
+    grant = req.get("grant") or {}
+    intent = req.get("intent")
+    write = bool(intent in ("draft", "implement") and req.get("requester")
+                 and REPO.fullmatch(req["repo"]) and grant.get("implement") is True
+                 and all(grant.get(k) == req[k] for k in ("requester", "repo"))
+                 and all(grant[k] == req.get(k) for k in ("issue", "parent", "target") if k in grant))
+    step = "read"
+    if write:
+        step = "coordinate" if req.get("parent") else "resume" if req.get("issue") else "intake"
+    return dict(contract=CONTRACT, next=step, write=write,
+                merge=write and intent == "implement" and req.get("merge", True) is True
+                and grant.get("merge") is True)
+
+
+def overlaps(a, b):
+    return any(x == y or x in y.parents or y in x.parents for x in a for y in b)
+
+
+def schedule(children, status, events, limit=2):
+    """Reserve active paths first. Preserve blocked writers, but release merged work."""
+    require(type(limit) is int and limit > 0, "invalid worker limit")
+    ids, writers, paths, dependencies = [], set(), {}, {}
+    for child in children:
+        issue, writer = child["issue"], child["writer"]
+        require(type(issue) is int and issue > 0 and issue not in ids, "duplicate or invalid issue")
+        require(writer and writer not in writers, "one distinct writer per issue")
+        writers.add(writer)
+        ids.append(issue)
+        owns = child["paths"]
+        require(isinstance(owns, list) and owns and all(isinstance(p, str) and p
+                and not PurePosixPath(p).is_absolute() and ".." not in PurePosixPath(p).parts
+                and not set(p).intersection("*?[]\\") for p in owns), "invalid ownership path")
+        paths[issue] = [PurePosixPath(p.casefold()) for p in owns]
+        dependencies[issue] = set(child.get("depends", []))
+    require(ids, "no child issues")
+    pending = dict(dependencies)
+    while pending:
+        available = [key for key, deps in pending.items() if deps <= set(ids) - pending.keys()]
+        require(available, "unknown dependency or dependency cycle")
+        for i in available:
+            del pending[i]
+    merged = {i for i in ids if status.get(i, {}).get("merged") is True}
+    complete = all(i in merged and status[i].get("closed") is True
+                   and status[i].get("cleanup_complete") is True
+                   and not status[i].get("blocked") for i in ids)
+    active, ready, waiting = [], [], {}
+    for child in children:
+        i = child["issue"]
+        event = events.get(i)
+        if i in merged:
+            if not status[i].get("cleanup_complete") or not status[i].get("closed"):
+                waiting[i] = "verify issue and cleanup"
+        elif event:
+            require(event["writer"] == child["writer"], "assignment conflict, reconcile before retry")
+            require(not any(overlaps(paths[i], paths[j]) for j in active), "active path conflict")
+            active.append(i)
+            waiting[i] = event["state"]
+    running = sum(events[j]["state"] != "failed" for j in active)
+    for i in ids:
+        if i in active or i in merged:
+            continue
+        state = status.get(i, {})
+        if state.get("blocked") or state.get("closed"):
+            waiting[i] = state.get("blocked") or "closed without merge"
+        elif not dependencies[i] <= merged:
+            waiting[i] = "dependency"
+        elif any(overlaps(paths[i], paths[j]) for j in active + ready):
+            waiting[i] = "shared path"
+        elif running + len(ready) >= limit:
+            waiting[i] = "capacity"
+        else:
+            ready.append(i)
+    return dict(ready=ready, waiting=waiting, complete=complete)
+
+
+def finding_key(component, symptom, sensitive=False):
+    require(sensitive is False, "use the private reporting channel for sensitive findings")
+    parts = [" ".join(part.casefold().split()) for part in (component, symptom)]
+    require(all(parts), "component and reproducible symptom required")
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def comments(gh, issue):
+    return gh.all(f"issues/{issue}/comments")
+
+
+def note(gh, issue, body, actor):
+    def lookup():
+        return any(c["user"]["login"] == actor and c["body"] == body for c in comments(gh, issue))
+    if not lookup():
+        gh.write("POST", f"issues/{issue}/comments", dict(body=body))
+        require(lookup(), "comment not confirmed, reread before retrying")
+
+
+def holds(issue):
+    return any(label["name"].casefold() in
+               ("hold", "on hold", "status/blocked", "status/cancelled", "do-not-merge",
+                "blocked", "status/hold", "do not merge")
+               for label in issue.get("labels", []))
+
+
+def repair(gh, req, actor, transport):
+    from auto_host import GitHub
+    finding = req["finding"]
+    component, symptom = finding["component"], finding["symptom"]
+    key = finding_key(component, symptom, finding["sensitive"])
+    tracker = finding.get("tracker", req["repo"])
+    require(REPO.fullmatch(tracker) and tracker in (req["repo"], req["grant"].get("tracker")),
+            "tracker outside request")
+    target = gh if tracker == req["repo"] else GitHub(tracker, transport=transport)
+    source = req.get("issue") or req.get("parent")
+    require(type(source) is int and source > 0, "missing originating issue")
+    marker = f"<!-- auto.finding/v1 {key} -->"
+    title = f"fix({component}): {symptom}"
+    required = ("reproduction", "criteria")
+    require(all(finding[k].strip() for k in required), "reproduction and criteria required")
+    origin = f'{req["repo"]}#{source}'
+    body = f"{marker}\nRelated to {origin}\n\n{finding['reproduction']}\n\n## Acceptance criteria\n\n{finding['criteria']}"
+    def search():
+        hits = []
+        for ticket in target.all("issues", state="all"):
+            if "pull_request" in ticket:
+                continue
+            text = (ticket.get("body") or "")
+            title_match = ticket["title"].casefold()
+            if marker in text or all(p.casefold().strip() in title_match for p in (component, symptom)):
+                hits.append(ticket)
+        require(len(hits) <= 1, "multiple matching tickets, reconcile first")
+        return hits[0] if hits else None
+    ticket = search()
+    if ticket is None:
+        require(req["grant"].get("file_findings") is True, "queue finding for the authorized tracker")
+        target.write("POST", "issues", dict(title=title, body=body))
+        ticket = search()
+        require(ticket, "ticket write unconfirmed, reconcile before retry")
+    number = ticket["number"]
+    require(tracker != req["repo"] or number != source, "same issue, repair in scope")
+    if origin not in (ticket.get("body") or ""):
+        note(target, number, f"Related to {origin}", actor)
+    note(gh, source, f"Related finding {tracker}#{number} {marker}", actor)
+    return dict(ticket=f"{tracker}#{number}", state=ticket["state"], assigned=False,
+                next="verify existing result" if ticket["state"] == "closed" else "schedule if authorized")
+
+
+def assignment_history(records, actor, parent):
+    history = {}
+    for c in records:
+        if c["user"]["login"] != actor or not c["body"].startswith(EVENT):
+            continue
+        event = json.loads(c["body"].split(" -->", 1)[0][len(EVENT):])
+        if event["parent"] == parent:
+            history[event["issue"]] = event
+    return history
+
+
+def assign(gh, req, actor, events, result, args, jobs):
+    i, action = args.issue, args.action
+    require(i in jobs, "unknown child")
+    child, previous = jobs[i], events.get(i, {})
+    attempt = previous.get("attempt", 1)
+    if action == "claim":
+        require(i in result["ready"] and not previous, "child unavailable, inspect schedule")
+    elif action == "retry":
+        occupied = sum(e["state"] != "failed" and result["waiting"].get(n) == e["state"]
+                       for n, e in events.items())
+        require(occupied < req.get("limit", 2), "wait for a worker slot")
+        require(previous.get("state") == "failed" and attempt < 2 and args.evidence
+                and args.evidence != previous.get("evidence"), "resolve failed assignment with fresh evidence")
+        attempt += 1
+    else:
+        require(previous.get("state") in (("claimed",) if action == "started" else ("started", "claimed"))
+                and args.evidence, "host confirmation or failure evidence required")
+    state = "claimed" if action in ("claim", "retry") else action
+    event = dict(parent=req["parent"], issue=i, writer=child["writer"], state=state,
+                 attempt=attempt, evidence=args.evidence or "")
+    data = json.dumps(event, sort_keys=True).replace("--", "\\u002d\\u002d")
+    note(gh, req["parent"], f"{EVENT}{data} -->\n#{i} · {state} · {child['writer']} · attempt {attempt}", actor)
+    require(assignment_history(comments(gh, req["parent"]), actor, req["parent"]).get(i) == event,
+            "assignment changed, reconcile before launching")
+    return event
+
+
+def inspect_children(req):
+    jobs, states = {}, {}
+    for path in req["children"]:
+        child = read(path)
+        i = child["issue"]
+        require(i not in jobs and i != req["parent"] and
+                all(child[k] == req[k] for k in ("repo", "target", "parent", "requester"))
+                and child["schema"] == "auto.work/v1", "inconsistent child scope")
+        require(child.get("intent") in ("draft", "implement") and
+                (route(req)["merge"] or not child.get("merge")), "child exceeds grant")
+        jobs[i] = child
+        result = subprocess.run([BIN / "auto-work", "status", "--scope", str(path)],
+                                capture_output=True, text=True)
+        try:
+            state = json.loads(result.stdout)
+            require(state["issue"] == i and state["repo"] == req["repo"]
+                    and state["target"] == req["target"], "status scope mismatch")
+            if result.returncode:
+                state["blocked"] = state.get("blocked") or "status failed"
+        except (KeyError, ValueError, TypeError):
+            state = dict(blocked=f"status unavailable for #{i}")
+        states[i] = state
+    return jobs, states
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def close_parent(req, gh, actor, parent, jobs):
+    require(route(req)["merge"], "parent closure not delegated")
+    require(parent.get("state_reason") != "reopened", "parent deliberately reopened")
+    number = req["parent"]
+    endpoint = f"issues/{number}"
+    target = "commits/" + quote(req["target"], safe="")
+    revision = git("rev-parse", "HEAD")
+    command = req["combined"]
+    require(isinstance(command, list) and command and all(isinstance(arg, str) for arg in command),
+            "combined acceptance command required")
+    def confirm():
+        fresh = gh.get(endpoint)
+        require(not any(event.get("event") == "reopened" for event in gh.all(endpoint + "/events")),
+                "parent reopened after previous work, reconcile the new request")
+        require(not holds(fresh) and fresh["state"] == "open"
+                and fresh.get("state_reason") != "reopened", "parent closed, reopened or held")
+        require(git("rev-parse", "HEAD") == revision == gh.get(target)["sha"]
+                and not git("status", "--porcelain"), "use a clean checkout of the current target")
+        listed = set(map(int, re.findall(r"(?m)^\s*[-*] \[[xX ]\] #(\d+)\b", fresh.get("body") or "")))
+        require(listed == jobs.keys(), "parent checklist and trusted children disagree")
+    def finish_labels():
+        from auto_work import STATES
+        def managed():
+            item = gh.get(endpoint)
+            require(item["state"] == "closed" and item.get("state_reason") == "completed"
+                    and not holds(item), "parent closure pending or held")
+            return {entry["name"] for entry in item["labels"]} & STATES
+        if "status/done" not in managed():
+            gh.write("POST", endpoint + "/labels", dict(labels=["status/done"]))
+        for label in managed() - {"status/done"}:
+            gh.write("DELETE", endpoint + "/labels/" + quote(label, safe=""), None)
+        require(managed() == {"status/done"}, "parent label update pending")
+    if parent["state"] == "closed":
+        require(parent.get("state_reason") == "completed", "parent stopped by owner")
+        require(any(c["user"]["login"] == actor and c["body"].startswith("Combined acceptance passed at ")
+                    for c in comments(gh, number)), "closed parent missing acceptance record")
+        finish_labels()
+        return dict(next="verify closed parent", closed=True, parent=number)
+    confirm()
+    # Execute in the same host isolation used for other project checks.
+    test_env = {key: os.environ[key] for key in ("PATH", "TMPDIR", "LANG", "LC_ALL") if key in os.environ}
+    run = subprocess.run(command, stdout=sys.stderr, stdin=subprocess.DEVNULL,
+                         timeout=req.get("timeout", 900), env=test_env)
+    require(run.returncode == 0, "combined acceptance failed, keep parent open and repair")
+    fresh, states = inspect_children(req)
+    require(fresh == jobs and schedule(list(fresh.values()), states, {})["complete"],
+            "child state changed during acceptance")
+    confirm()
+    note(gh, number, f"Combined acceptance passed at {revision} for " +
+         ", ".join(f"#{i}" for i in jobs) + ". Child merges and cleanup verified.", actor)
+    confirm()
+    gh.write("PATCH", endpoint, dict(state="closed", state_reason="completed"))
+    finish_labels()
+    return dict(closed=True, parent=number, commit=revision)
+
+
+def coordinate(req, args):
+    from auto_host import GitHub, verify_origin
+    require(route(req)["write"], "read-only request")
+    transport = str(external(req["transport"])) if req.get("transport") else None
+    verify_origin(req["repo"])
+    gh = GitHub(req["repo"], transport=transport)
+    actor = gh.get("/user")["login"]
+    require(actor == req["coordinator"], "use the designated coordinator account")
+    if args.action == "repair":
+        return repair(gh, req, actor, transport)
+    n = req["parent"]
+    require(type(n) is int and n > 0, "invalid parent")
+    parent = gh.get(f"issues/{n}")
+    require("pull_request" not in parent and not holds(parent)
+            and parent.get("state_reason") != "reopened"
+            and (parent["state"] == "open" or args.action == "close"), "held or closed parent")
+    jobs, states = inspect_children(req)
+    events = assignment_history(comments(gh, n), actor, n)
+    require(events.keys() <= jobs.keys(), "assigned child missing from request")
+    result = schedule(list(jobs.values()), states, events, req.get("limit", 2))
+    if args.action == "schedule":
+        return result
+    if args.action == "close":
+        require(result["complete"], "children still pending")
+        return close_parent(req, gh, actor, parent, jobs)
+    require(args.issue in jobs and not any(states[args.issue].get(k)
+            for k in ("merged", "closed", "blocked")), "child unavailable")
+    return assign(gh, req, actor, events, result, args, jobs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("route", "schedule", "claim", "started",
+                                          "failed", "retry", "repair", "close"))
+    parser.add_argument("--request", required=True, type=Path)
+    parser.add_argument("--issue", type=int)
+    parser.add_argument("--evidence", help="non-sensitive host receipt identifier")
+    args = parser.parse_args()
+    if (ROOT / "auto-runtime.json").exists() or not (ROOT / "AGENTS.md").exists():
+        check = subprocess.run([sys.executable, "-B", BIN / "auto-bundle", "verify", ROOT],
+                               stdout=subprocess.DEVNULL)
+        require(check.returncode == 0, "incompatible Auto runtime, reinstall the trusted bundle")
+    require(CONTRACT in (ROOT / "docs/auto/playbooks/core.md").read_text(),
+            "incompatible Auto rules, update the trusted runtime")
+    req = read(args.request)
+    if args.action == "route":
+        return route(req)
+    return coordinate(req, args)
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main(), sort_keys=True))
+    except (ImportError, KeyError, TypeError, ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        print(json.dumps(dict(blocked=str(exc), next="reconcile")))
+        sys.exit(1)

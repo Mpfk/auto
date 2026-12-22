@@ -1,34 +1,20 @@
-## Summary
+## Change and scope
 
-Describe what changed and why.
+Closes #<implementation issue>
 
-## Linked Issue
+Link the tracking parent and dependencies without closing them. Identify the
+target, branch, relevant tenets, risks and rollback.
 
-Closes #<issue-number>
+## Evidence
 
-## Acceptance Criteria Mapping
+- Map each criterion to a test or comparison and any documentation change.
+- Record the failing test commit, command and intended failure, then the
+  passing implementation and any refactor.
+- Link required checks, tested head and integration base, runner and remaining
+  gaps. Link the independent review and preflight for the current revision.
 
-- [ ] AC1: <paste acceptance criterion>
-- [ ] AC2: <paste acceptance criterion>
-- [ ] AC3: <paste acceptance criterion>
+## Completion
 
-## TDD Evidence
-
-- [ ] RED commit(s) present before GREEN commit(s)
-- [ ] GREEN implementation is minimal and scoped to tests
-- [ ] REFACTOR commit(s) keep all tests passing
-
-## Gate 2 Checklist
-
-> **This PR must remain a draft until ALL items below are checked.** Only the main conversation converts it from draft to ready-for-review, after Review Agent PASS + CI green.
-
-- [ ] Issue has `status/review` label before merge approval
-- [ ] Review agent summary attached in issue or PR comment
-- [ ] Full test suite passes in CI
-- [ ] Docs updated in `docs/` (or `README.md` when appropriate)
-- [ ] Conventional Commits format satisfied
-
-## Risk and Rollback
-
-- [ ] Risk reviewed
-- [ ] Rollback plan documented in issue
+Keep the draft limit and explicit holds. Before merge verify authority, review,
+coverage, mergeability and required GitHub decisions. After merge confirm
+the target, issue closure and safe cleanup. Record remaining work on the issue.

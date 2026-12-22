@@ -1,46 +1,29 @@
 # Auto repository guidance
 
-Auto is an issue-driven software-development workflow. Before changing code, read
-`docs/auto/playbooks/core.md` and the playbook for the requested phase. Use
-`docs/auto/playbooks/github.md` whenever GitHub state is involved.
+For every ordinary implementation request, fix or resume, use Auto. Read
+`docs/auto/playbooks/core.md` and `docs/auto/playbooks/auto.md` before acting.
+Use `docs/auto/playbooks/github.md` for GitHub work and the relevant phase
+playbook. A configured Auto Developer session uses these same rules.
+Planning, advice and review are read-only. Honor explicit draft limits.
 
-## Always-on rules
-
-- Work from a GitHub issue and an `issue/{number}` branch. A host-managed cloud
-  branch is allowed only when the host enforces it; link the issue from the PR.
-- Never commit directly to `main`.
-- Use Red-Green-Refactor: commit failing tests before implementation.
-- Use Conventional Commits: `type(scope): description`.
-- Keep project documentation in `docs/`. Root `README.md`, `CLAUDE.md`,
-  `AGENTS.md`, and `CHANGELOG.md`, plus provider configuration under
-  `.claude/`, `.github/`, and `.agents/`, are allowed exceptions.
-- Gate 1 requires a researched plan and acceptance criteria. Gate 2 requires a
-  mergeable PR, green CI, and a current-head passing review record.
-- An ordinary implementation request uses interactive Gate 1 and Gate 2.
-  Self-approve gates only when `$auto` is explicitly invoked or the user clearly
-  requests hands-off completion or merge.
-
-## Setup and tests
-
-Run `bin/setup-hooks` after cloning and in every worktree. The full configured
-test command is `TEST_CMD` in `workflow.conf`; when it is empty, use the
-detection rules in `.githooks/lib/detect.sh`. Framework maintainers should also
-run every executable `tests/*.sh` file and validate repository skills with the
-Codex skill validator.
+- Verify trusted scope and delegation. Record Gate 1 on the issue. Use
+  `issue/{number}` or a documented host-assigned branch and one draft PR per
+  implementation. Never commit directly to the default branch.
+- Commit a failing test before implementation. Keep Red-Green-Refactor history
+  and Conventional Commits. Update affected docs under `docs/` or an allowed
+  root or provider path.
+- Run `bin/setup-hooks` in each checkout and worktree. Honor `workflow.conf`,
+  including `TEST_CMD` or detection. For framework changes, run all executable
+  `tests/*.sh` suites and validate repository skills with the Codex validator.
+- Split independent work into isolated child issues and worktrees. One
+  coordinator allocates writers and serializes merges. Resume from live facts.
 
 ## Code Review Rules
 
-- Review the PR's current head, not an earlier revision.
-- Run `bin/auto-review-preflight` and require a PASS result.
-- For Codex-driven PRs, request native review with `@codex review`. A native
-  review passes only after it completes for the current head with no unresolved
-  P0 or P1 findings.
-- If native review is unavailable, errors, or does not finish within five
-  minutes, run the local `$review` workflow and record provider `codex-local`.
-- Record evidence on the issue using the schema in
-  `docs/auto/playbooks/review.md`. Gate 2 rejects missing, failing, or stale
-  evidence.
-- Treat correctness, security, regressions, missing tests, failed checks,
-  Conventional Commit violations, TDD ordering, and misplaced documentation as
-  blocking. Avoid blocking on personal style preferences.
-
+Require `bin/auto-review-preflight` PASS and independent review of the current
+head. For Codex PRs request `@codex review`. On unavailability, error or a
+five-minute timeout, use a fresh independent `codex-local` reviewer. Record the
+review on the issue per `docs/auto/playbooks/review.md`. Unresolved P0/P1
+findings, missing coverage, stale evidence and unmet external requirements
+block merge. Under trusted delegation, finish each qualifying PR without
+another prompt. Verify merge, issue closure and safe branch/worktree cleanup.

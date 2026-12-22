@@ -56,7 +56,9 @@ other SHA.
 
 Codex-native review is requested with `@codex review`. If it is unavailable,
 errors, or does not complete within five minutes, use the local `$review`
-fallback and record provider `codex-local`.
+fallback in a fresh independent session and record provider `codex-local`.
+Use the supported GitHub bot adapter or another authenticated source per
+[the review playbook](playbooks/review.md). An editable verdict is insufficient.
 
 ## Managed cloud branches
 

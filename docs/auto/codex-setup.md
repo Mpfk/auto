@@ -24,22 +24,39 @@ Codex, Claude Code, and Copilot follow the same state transitions and gates.
 2. Check `workflow.conf`, especially `TEST_CMD`, `SRC_DIRS`, and `TEST_DIRS`.
 3. Authenticate the GitHub CLI with `gh auth login`, or connect a host-provided
    GitHub integration with issue, PR, review, checks, and branch access.
-4. Start with `$issue Describe the change`, or explicitly use `$auto Describe
-   the change` for hands-off completion.
+4. Give an ordinary implementation request. See the [shared process](playbooks/auto.md).
+   Shortcuts select phases. Put delegated implementation and merge policy in
+   the authorized host environment and match it to the requesting principal.
+   Configure the environment to invoke Auto Developer when available or read
+   `AGENTS.md` directly. Leave planning and advice read-only.
 
-An ordinary implementation request keeps Gate 1 and Gate 2 interactive. Only an
-explicit `$auto` invocation or clear hands-off completion/merge request grants
-self-approval authority.
+## Cloud readiness
+
+A local plugin installation cannot establish availability in another host.
+Verify the active workspace can load the intended Auto Developer version and
+the bundled runtime in a fresh task. For native work use a trusted checkout
+of the shared tools. Test Git fetch, signing, push, GitHub operations, runtime
+dependencies, browsers, independent review and worker isolation separately.
+Use short-lived credentials outside test processes. Preserve the host-assigned
+branch and task limits. If a capability is unavailable, keep that step pending.
+
+Before rollout, run a plain request from a fresh Cloud task in both a native
+and a portable fixture, without desktop connectivity and with Actions disabled.
+Include a high-risk change and two isolated workers. Interrupt after merge,
+resume from another task, retain verified checks, rerun an unverifiable one
+and prove issue and branch cleanup. Repeat with Actions available, count all
+workflow runs and compare coverage. Record actual evidence and host versions.
+An offline fixture alone cannot certify Cloud readiness.
 
 ## Native GitHub review
 
 For Codex-driven PRs, `$review` requests `@codex review`. Auto waits at most five
 minutes and requires a completed review for the current head with no unresolved
 P0/P1 findings. If native review is unavailable, errors, or times out, `$review`
-runs locally and records provider `codex-local`.
+uses an independent session in the active environment and records provider `codex-local`.
 
 Every review also runs `bin/auto-review-preflight`, which preserves the broader
-Gate 2 checks: current head, CI, Conventional Commits, TDD order, documentation
+Gate 2 checks: current head, required checks, Conventional Commits, TDD order, documentation
 placement, and the configured tests. See
 [Review GitHub pull requests with Codex](https://learn.chatgpt.com/docs/third-party/github),
 [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md), and

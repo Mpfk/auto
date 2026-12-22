@@ -21,7 +21,10 @@ Test capability, not a provider name.
 
 Prefer authenticated `gh` locally. When `gh` is missing or unauthenticated,
 use host-provided GitHub tools that expose the needed capability. Git and the
-Auto state machine remain unchanged. Never treat one transport's absence as a
+Auto decisions remain unchanged. The command transport takes an absolute
+trusted executable that maps JSON method, path and data to GitHub responses.
+See [lifecycle](../lifecycle.md). Test authenticated Git pushes and signing
+separately from API permissions. Never treat one transport's absence as a
 blocker when the other can complete the operation.
 
 If neither route can perform a required operation, stop with the failed

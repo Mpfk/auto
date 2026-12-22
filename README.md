@@ -1,159 +1,113 @@
-# Auto — Multi-Agent Software Development Framework
+# Auto
 
-> **[→ Start here: Use the template](https://github.com/Mpfk/auto-template)** — click **"Use this template"** to create a repository with Auto pre-configured. *This repository is the framework source; consumers should use the template.*
+Give a coding agent a change to make. Auto keeps the issue, branch, tests, review
+and pull request together so another agent can pick up where the first stopped.
+Any agent with Git, a test environment and GitHub access can follow this process.
+**Auto Developer** brings the same workflow to ChatGPT and Codex.
 
-Auto turns a request into a merged, tested, documented change. It files a
-GitHub Issue, researches the problem, writes a plan, implements it test-first,
-reviews it, and merges it—pausing only at the gates you choose to control.
+## Tenets
 
-It runs natively in **OpenAI Codex** (repository skills), **Claude Code** (slash
-commands), and **GitHub Copilot** (chat agents). Every step is tracked in GitHub.
+**1. Stay within the request.** Start an authorized fix or feature directly. Respect a draft limit. Advice and planning stay read-only. Releases, deployments and settings need their own authority.
+
+**2. Define success on an issue.** Search first. Record the problem, research, assumptions, acceptance criteria and checks. Escalate only unresolved decisions that materially affect the result.
+
+**3. Make each change traceable.** Use a linked issue, `issue/{number}` branch and draft PR per implementation. Record host-assigned branches. Use Conventional Commits and keep the default branch protected.
+
+**4. Demonstrate the behavior first.** Commit a test that fails for the intended reason. Make it pass, then refactor. Preserve both results. Check format, links and policy for documentation changes.
+
+**5. Document what ships.** Update the relevant user, API, setup or design docs. Connect each criterion to evidence in the PR.
+
+**6. Honor the project's own tenets.** Turn them into tests or comparisons. For a lowest-cost goal, compare viable options at the same workload and review the assumptions.
+
+**7. Maintain quality everywhere.** Choose coverage by risk. Require a different agent session or qualified human to review the latest commit. Keep external approvals and checks in force.
+
+**8. Parallelize independent changes.** Assign each writer a separate issue, branch and workspace. Serialize overlapping work and merges to one target. Merge each ready change and recheck the rest.
+
+**9. Verify completion and clean up.** Confirm the merged PR and closed issue. Remove only unchanged, task-owned branches and clean, idle worktrees. Check the combined result before closing a parent.
+
+**10. Find, repair and verify defects.** Fix blockers before merge. Link one ticket for each distinct finding. Assign authorized repairs to a fresh worker and verify independently. Keep sensitive details private.
+
+## The full workflow
+
+```mermaid
+flowchart TD
+    A(["Request · any coding agent"]) --> B["Read scope and tenets<br/>Find or open an issue"]
+    B --> C["Gate 1 · Research and plan<br/>Set criteria and tests"]
+    C -->|One change| D["One issue<br/>One branch"]
+    C -->|Larger request| E["Parent and child issues<br/>Isolated parallel branches"]
+    D --> F["Red → Green → Refactor<br/>Update docs and draft PR"]
+    E --> F
+    F --> G["Run required checks<br/>Independent PR review"]
+    G -->|Blocker| R["Repair and retest"]
+    R --> F
+    G -->|Passed| H["Gate 2 · Latest commit<br/>Approvals and protections"]
+    H -->|Allowed| M["Merge each ready PR<br/>Recheck remaining work"]
+    M --> C1["Confirm merged PR<br/>Close its linked issue"]
+    C1 --> C2["Clean up task branches<br/>and worktrees safely"]
+    C2 --> V["Verify cleanup and<br/>the full outcome"]
+    V -->|Passed| Z(["Close the request"])
+    V -->|Defect| T["Linked repair issue<br/>Separate agent"]
+    T -.-> B
+    classDef gate stroke:#3479BA,stroke-width:2px
+    classDef repair stroke:#B87B28,stroke-width:2px
+    classDef finish stroke:#2D906F,stroke-width:2px
+    class C,H gate
+    class R,T repair
+    class Z finish
+```
+
+A tracking parent owns the combined outcome. It needs no branch. A blocked
+child stays open while unrelated PRs progress. A plan, review or explanation
+ends with the requested work and creates no issues.
 
 ## Quick start
 
-1. **[Use the template](https://github.com/Mpfk/auto-template)** and create a repository.
-2. Set `TEST_CMD` in **`workflow.conf`** for your project.
-3. Run **`bin/setup-hooks`** once per clone and worktree.
-4. Connect GitHub through authenticated `gh` or the GitHub tools provided by your agent host.
-5. For Copilot cloud, grant MCP write access using [`docs/auto/copilot-cloud-setup.md`](docs/auto/copilot-cloud-setup.md).
+1. In a configured checkout, read the [shared rules](docs/auto/playbooks/core.md)
+   and [process](docs/auto/playbooks/auto.md). Use Git, Python 3, Bash and
+   authenticated [GitHub access](docs/auto/github-access.md). Run `bin/setup-hooks`
+   after cloning and in each worktree.
+2. Set `TEST_CMD` in `workflow.conf` or verify detection. Define the actual checks
+   and platforms your project needs. Configure requester identity, permitted work
+   and merge delegation in trusted host policy. Keep personal grants outside Git.
+3. Ask your agent to “Fix CSV export for quoted fields” or “Resume issue 42.”
+   It should find the issue, record the plan and work through the gates.
+   [Run the commands directly](docs/auto/agent-flow.md) in any coding tool.
+4. For a project without Auto, use a trusted [portable runtime](docs/auto/coordination.md)
+   outside the project. Auto Developer includes a copy. Framework installation
+   and a running desktop session are unnecessary in a prepared cloud environment.
 
-Then run `$auto` in Codex, `/auto` in Claude Code, or use the interactive
-issue/merge interface for your provider.
+## Validation and GitHub Actions
 
-## How it works
+Automatic validation reuses verifiable results and runs missing checks in the
+available workspace. Only an eligible missing check can trigger a configured
+Actions fallback. Test failures block progress. A check pinned to a GitHub App
+still requires that App. See [validation](docs/auto/validation.md) and
+[workflow profiles](docs/auto/profiles.md).
 
-```mermaid
-flowchart LR
-    A([Request]) --> B[GitHub Issue]
-    B --> C[Research + plan]
-    C --> G1{Gate 1}
-    G1 -- Approve --> D[Test-first implementation]
-    G1 -- Revise --> C
-    D --> CI{CI passes?}
-    CI -- No --> D
-    CI -- Yes --> R[Current-head review]
-    R -- Findings --> D
-    R -- PASS --> G2{Gate 2}
-    G2 -- Approve --> M([Merge to main])
-    G2 -- Reject --> C
-```
+| New project profile | What starts on GitHub |
+| --- | --- |
+| `agent` (default) | No Auto workflows |
+| `on-demand` | Only explicitly dispatched validation |
+| `github-native` | Hosted PR checks and Copilot setup |
 
-`draft → researching → planning → [Gate 1] → ready → in-progress → [CI] → review → [Gate 2] → done`
+The [framework](https://github.com/Mpfk/auto) builds snapshots for the
+[template](https://github.com/Mpfk/auto-template). Check the published snapshot
+before use. Existing projects and their required workflows stay on their current
+configuration until [upgraded](docs/auto/UPGRADING.md). Only native callers that
+reference `@v1` follow updates to that tag.
 
-The gates remain real in every mode. An explicit `$auto` or `/auto` invocation
-self-approves them only after their prerequisites hold. An ordinary
-implementation request uses interactive Gate 1 and Gate 2 behavior.
+## Agent entry points
 
-| You want | Codex | Claude Code | Behavior |
-|---|---|---|---|
-| Hands-off delivery | `$auto` | `/auto` | Drives through both gates after verification |
-| Control at each gate | `$issue`, then `$merge` | `/issue`, then `/merge` | Stops for approval |
+- [Codex](docs/auto/codex-setup.md) reads `AGENTS.md` and repository skills.
+  `$auto`, `$issue`, `$research`, `$develop`, `$document`, `$review` and `$merge`
+  are optional shortcuts.
+- Claude Code reads `CLAUDE.md` and offers the same phase names as slash commands.
+- [Copilot](docs/auto/copilot-cloud-setup.md) reads `.github/copilot-instructions.md`
+  and exposes the phase agents in `.github/agents/`.
+- Other tools start with this README and the shared playbooks. See
+  [coordination](docs/auto/coordination.md), [issue lifecycle](docs/auto/lifecycle.md)
+  and the [review contract](docs/auto/playbooks/review.md).
 
-## Interfaces
-
-### OpenAI Codex — repository skills
-
-| Skill | Purpose |
-|---|---|
-| `$auto` | Drive the complete workflow to a verified merge |
-| `$issue` | Create/research an issue, plan, and present Gate 1 |
-| `$merge` | Validate current-head Gate 2 evidence, merge, and verify |
-| `$develop` | Implement one Red-Green-Refactor cycle |
-| `$review` | Run deterministic preflight and native-or-local review |
-| `$document` | Update documentation for completed work |
-| `$research` | Investigate one evidence-gathering strategy |
-
-Codex loads root `AGENTS.md` and discovers these workflows under
-`.agents/skills/`. No `.codex/config.toml`, plugin package, Action, or OpenAI
-secret is required. See [`docs/auto/codex-setup.md`](docs/auto/codex-setup.md).
-
-### Claude Code — slash commands
-
-| Command | Purpose |
-|---|---|
-| `/auto` | Drive the full workflow to verified merge |
-| `/issue` | Create/research an issue, plan, and present Gate 1 |
-| `/merge` | Validate Gate 2, merge, and verify |
-| `/develop` | Implement one Red-Green-Refactor cycle |
-| `/review` | Validate tests, quality, documentation, and review evidence |
-| `/document` | Maintain project documentation |
-| `/research` | Investigate one research strategy |
-
-### GitHub Copilot — chat agents
-
-| Agent | Purpose |
-|---|---|
-| `@issue` | GitHub-native intake, research, planning, and Gate 1 |
-| `@orchestrate` | VS Code entry point for issue, research, and planning |
-| `@develop` | Implement one component via TDD |
-| `@review` | Run pre-merge validation |
-| `@documentation` | Maintain documentation |
-| `@merge` | Validate Gate 2, merge, and verify |
-
-## Core principles
-
-- **Issue-first.** Every change is tied to a GitHub Issue.
-- **Branch per issue.** Work happens on `issue/{number}`, never directly on `main`.
-- **Test-first.** Red → Green → Refactor.
-- **Conventional Commits.** Use `type(scope): description`.
-- **Provider-neutral contracts.** All three interfaces load `docs/auto/playbooks/`.
-- **Current-head evidence.** Gate 2 rejects stale review results.
-- **Verified merges.** Auto confirms the PR, issue, and `main` state after merging.
-
-## Configuration
-
-`workflow.conf` is the only project-specific file you must edit. Set `TEST_CMD`;
-source and test directories can be configured or auto-detected from common
-project manifests.
-
-## Distribution and updates
-
-| Repository | Role |
-|---|---|
-| [Mpfk/auto](https://github.com/Mpfk/auto) | Framework source and versioned reusable CI |
-| [Mpfk/auto-template](https://github.com/Mpfk/auto-template) | Consumer-ready snapshot used by “Use this template” |
-
-- **CI logic updates automatically.** The template calls the reusable workflow
-  at `@v1`, which moves with compatible releases.
-- **Instruction files are a snapshot.** Shared playbooks, `AGENTS.md`, Codex
-  skills/assets, Claude commands, Copilot agents, hooks, and docs are copied
-  once and remain owned by the consumer repository. See
-  [`docs/auto/UPGRADING.md`](docs/auto/UPGRADING.md).
-
-## Developing the framework
-
-1. Clone this repository.
-2. Run `bin/setup-hooks`.
-3. Configure GitHub access for your provider.
-4. Use `$auto`/`/auto`, or the interactive `$issue`/`$merge` or `/issue`/`/merge` pair.
-
-Releases are signed SemVer tags. Moving `v1` to a compatible release rolls CI
-updates to consumers. See [`docs/auto/release-process.md`](docs/auto/release-process.md).
-
-## Project structure
-
-```text
-├── AGENTS.md                   # Codex repository guidance
-├── .agents/skills/             # Codex workflows
-├── CLAUDE.md                   # Claude Code adapter
-├── .claude/commands/           # Claude slash-command adapters
-├── .github/agents/             # Copilot agent adapters
-├── .github/codex/              # Optional Codex Action prompt/schema assets
-├── .github/workflows/          # Automation and reusable CI
-├── .githooks/                  # Local enforcement
-├── bin/auto-review-preflight   # Deterministic Gate 2 checks
-├── docs/auto/playbooks/        # Provider-neutral workflow contracts
-├── tests/                      # Framework tests
-└── workflow.conf               # Project-specific workflow configuration
-```
-
-## Documentation
-
-- [`docs/auto/agent-flow.md`](docs/auto/agent-flow.md) — state machine and gates
-- [`docs/auto/github-access.md`](docs/auto/github-access.md) — capability-based GitHub access
-- [`docs/auto/codex-setup.md`](docs/auto/codex-setup.md) — native Codex setup and review behavior
-- [`docs/auto/codex-github-action.md`](docs/auto/codex-github-action.md) — optional secure Codex Action recipe
-- [`docs/auto/auto-template-repo.md`](docs/auto/auto-template-repo.md) — distribution model
-- [`docs/auto/file-buckets.md`](docs/auto/file-buckets.md) — snapshot, reusable, and config files
-- [`docs/auto/copilot-cloud-setup.md`](docs/auto/copilot-cloud-setup.md) — Copilot MCP write access
-- [`docs/auto/release-process.md`](docs/auto/release-process.md) — signed release process
+For framework contributions, run the full configured suite and validate every
+repository skill. [Release instructions](https://github.com/Mpfk/auto/blob/main/docs/auto/release-process.md)
+are maintained in the framework repository.

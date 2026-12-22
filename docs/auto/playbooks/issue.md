@@ -1,33 +1,34 @@
-# Issue and planning contract
+# Issue and Gate 1
 
-Contract: `AUTO-ISSUE-v1`
+Contract `AUTO-ISSUE-v2`. Apply [core](core.md) and [GitHub](github.md).
 
 ## Inputs
 
-- A concrete request or existing issue number.
-- Duplicate-search results and relevant code, docs, external, and constraint
-  research.
+A scoped implementation request, project tenets, repository and tracker.
+Read-only research, planning or advice must not create an issue.
 
 ## Outputs
 
-- A Conventional-Commit-style issue title.
-- Problem statement, synthesized research, constraints, open questions,
-  independently testable plan, and acceptance criteria in the issue body.
-- Optional sub-issues only when work divides into independently mergeable units.
+One issue with a clear title, problem, evidence, scope, plan, tenets, risks,
+testable acceptance criteria, validation commands and recovery strategy.
+For children include the parent, dependencies, writer and owned paths.
 
 ## State transitions
 
-Create at `status/draft`, then move through `status/researching` and
-`status/planning`. After Gate 1 approval, set `status/ready`.
+Check open and closed work, existing branches and linked PRs first. Resume a
+unique match. For a new implementation follow [research](research.md), record
+decisions on the issue and use `bin/auto-work start`. Create a tracking issue
+only for a combined outcome. Use native sub-issues and dependencies where
+available, otherwise use reciprocal links. Put one `- [ ] #42` per child on
+the parent. Do not create a parent branch. Keep managed labels consistent.
 
 ## Stopping conditions
 
-Stop before issue creation if scope is materially ambiguous. Stop before Gate 1
-if research, a testable plan, or acceptance criteria are missing. On rejection,
-incorporate feedback and resume research/planning.
+Resolve ambiguous matches, missing scope, explicit holds or materially
+different alternatives before starting the affected implementation.
 
 ## Gate authority
 
-Present Gate 1 interactively unless `core.md` grants autonomous authority.
-Approval authorizes the planned implementation, not unrelated work.
-
+Gate 1 passes once the authorized scope, research, criteria, project tenets,
+risks and tests are recorded. A project that optimizes cost needs a comparison
+of alternatives at equal usage. Verify its assumptions again at review.
