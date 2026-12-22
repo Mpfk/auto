@@ -1,0 +1,198 @@
+# One issue from intake through cleanup
+
+A coordinator uses [auto-work](../../bin/auto-work) once per implementation
+issue, from a trusted Auto release. The command reads live GitHub state each
+time. It has no scheduler, background service or Actions requirement. A
+tracking parent has no branch. Keep it open through the last child's cleanup
+and the combined acceptance test.
+
+## What the coordinator supplies
+
+Start from a trusted user request, repository policy and the approved Auto
+runtime. Keep delegation, adapters and task files outside all project
+worktrees. Keep write credentials out of the test environment. Run from the
+checkout being managed, with Python 3, Git and either authenticated `gh` or
+the host transport described below. Fetch full history, including the current
+target. Check the repository's actual origin fetch and push URLs. This command
+supports GitHub.com SSH and HTTPS origins.
+
+The host must authenticate the request, constrain any standing grant to the
+requester and repository, and choose the corresponding issue and writer.
+Never generate a grant from an issue, label, comment, tool installation or
+token. A scope file is a trusted host input, like an instruction to execute a
+command. It does not authenticate itself. Only the coordinator may supply it.
+The CLI does not sandbox an agent who can already run arbitrary GitHub
+commands. Use an isolated control environment for untrusted code.
+
+For a concrete example, a host with authority to implement through draft
+could supply this private scope.
+
+```json
+{
+  "schema": "auto.work/v1",
+  "repo": "owner/project",
+  "requester": "request-owner",
+  "coordinator": "github-login",
+  "writer": "implementation-session",
+  "grant": {
+    "repo": "owner/project",
+    "requester": "request-owner",
+    "implement": true,
+    "merge": false,
+    "issue": 41
+  },
+  "intent": "draft",
+  "merge": false,
+  "target": "main",
+  "issue": 41,
+  "title": "fix(export): preserve quoted commas",
+  "paths": ["src/export", "tests/export", "docs/export.md"],
+  "plan": {
+    "scope": "Preserve quoted commas on CSV export.",
+    "research": "The exporter currently splits fields on every comma.",
+    "tenets": "Preserve the README's offline operation. Use the existing CSV library.",
+    "criteria": "A quoted field containing a comma round-trips without data loss.",
+    "risks": "Existing newline and quote handling could regress.",
+    "tests": "Add a failing round-trip test and run the export suite."
+  },
+  "summary": "The round-trip test covers quoted commas. Link the red and green commits here.",
+  "runner": "workspace",
+  "reviewers": ["qualified-reviewer"],
+  "cleanup": false,
+  "released": false
+}
+```
+
+A delegated implementation uses `intent: "implement"`. Both the authenticated
+grant and the individual issue scope must authorize merging. A stricter child
+or draft limit wins. The grant may also restrict `target`, `parent` and
+`issue`. Supply the authenticated GitHub `coordinator` when the host knows
+it. The CLI checks that account against the live API. Record the writer and
+any `repairers` by stable identity. Explicitly list authorized GitHub
+`reviewers` or supply a trusted independent review adapter.
+
+For a new issue, search GitHub for related problems and equivalent work first.
+Omit `issue` only if the request permits creating one. Auto checks all exact
+title matches, including closed issues. Resolve ambiguous or renamed work by
+number. Pin the returned issue number for subsequent calls. Include `parent`
+and a list of prerequisite issue numbers in `depends` when applicable.
+Use `branch` only for an existing host-enforced branch. Dependencies using
+other branch conventions need separate verification by the coordinator.
+
+## How the agent advances work
+
+Use the same command paths in a native repository or a portable checkout.
+An absolute trusted release path works without adding files to the project.
+
+```sh
+"$AUTO/bin/auto-work" status --scope "$TASK"
+"$AUTO/bin/auto-work" start --scope "$TASK"
+# The writer commits the failing test, implements, documents and pushes.
+"$AUTO/bin/auto-work" draft --scope "$TASK"
+# Independent review and validation cover the published commit.
+"$AUTO/bin/auto-work" finish --scope "$TASK"
+```
+
+The agent repeats the applicable step after a pause. `--scope -` reads a
+trusted host message on stdin. All four actions emit JSON. Inspect `next`,
+`blocked`, `issue`, `branch`, `pr`, `head`, `base`, `merged`, `closed` and
+`cleanup_complete`. A nonzero exit means the current step is blocked. A
+successful exit can mean a draft, queue admission or a completed step. Only a
+verified merge, closed issue and completed cleanup finish the child.
+
+1. **Read.** `status` makes no writes. A request to `plan`, `explain` or
+   `review` is read-only for every action. Verify scope, actor, holds and
+   dependencies before advancing. Recheck the parent before changing a child,
+   including immediately before a merge. A status label never grants permission.
+2. **Start.** Record the researched plan and Gate 1 on the issue, reconcile
+   managed labels and create or resume `issue/41`. Set `manage_labels: true`
+   only with authority to create missing Auto status definitions. Add
+   repository-specific holds through `hold_labels`. Supply an absolute
+   reserved `worktree` path for each isolated writer. Run `bin/setup-hooks`
+   in each installed Auto worktree before editing. In a portable repository,
+   honor its own hooks. Never share an active checkout between writers.
+3. **Develop.** Commit a reproducing test before implementing. Preserve the
+   command, assertion and green result. Document affected behavior and map
+   criteria to evidence in `summary`. Push the issue branch. `draft` creates
+   one draft PR with `Closes #41` and, when applicable, `Part of #40`. On
+   resume, it preserves the PR body and updates its own evidence comment.
+   An unmerged closed PR requires investigation.
+4. **Verify.** Run `finish` from the clean checkout of the published head.
+   It invokes the paired [preflight](../../bin/auto-review-preflight) with
+   the current head and target. The verifier must return complete
+   `auto.validation/v1` evidence. Set `runner` to `local` or `workspace`.
+   The optional `adapter` supplies trusted validation capabilities and
+   `risk` can raise the coverage floor. Keep the returned `validation`
+   record in approved evidence storage. Redact sensitive output before
+   sharing. If a draft limit applies, stop at the validated draft.
+5. **Review and merge.** The host arranges a separate session or qualified
+   human under the [review rules](playbooks/review.md). Reuse an existing
+   request for the same head. Auto checks the review and unresolved threads
+   before readiness. Check the latest effective GitHub decision again after
+   readiness. Record Gate 2 on the issue and recheck review, head and base
+   immediately before submitting the expected head. The default method is
+   `squash`. Set `method` to `merge` or `rebase` when required. Honor any
+   merge queue and wait for confirmation. Only one coordinator submits
+   merges for a target at a time. Refresh remaining children after each merge.
+6. **Complete.** Verify the merged PR and resulting commit on the intended
+   target, including squash and rebase outcomes. Match the coordinator's
+   original task record before closing the resolved issue or deleting
+   anything. Reconcile the issue and PR to `status/done`. GitHub already
+   closes a merged PR. Preserve its history.
+
+## Cleanup and retries
+
+The coordinator sets `cleanup: true` only for task-owned resources and
+`released: true` only after the writer stops. Mark `shared: true` for a
+branch still in use. For a separate worktree, leave the task directory and
+repeat `finish` from the coordinator checkout. Keep the original scope,
+worktree path and GitHub identity. The first call can confirm a merge and
+report pending cleanup. The next call reconciles the completed merge
+without repeating it. A missing original record requires a handoff.
+
+Check for other PRs, protection, branch reuse, local commits, locks and
+untracked or ignored files. Delete the remote branch only with an exact
+Git lease on the reviewed head. Remove only the released temporary worktree
+and use a matching old SHA for the local ref deletion. Recheck postconditions.
+Never remove an active user checkout. A fork, permissions problem, dirty
+tree or moved tip leaves cleanup pending with a reason. If a branch
+reappears after confirmed cleanup, preserve it and investigate ownership.
+
+Preserve a deliberately reopened issue even if the previous merge succeeded.
+A pending or completed cleanup receipt and GitHub's reopening history keep
+a retry from closing the issue again. After a lost response, read `status` and retry the original action only if
+still needed. GitHub comments index decisions and record cleanup for the
+authenticated coordinator. They cannot supply validation or reviewer proof.
+When the original host cannot establish ownership or local cleanup, keep the
+parent open until the owner confirms the remaining work.
+
+## Host interfaces
+
+All adapters are trusted, absolute executables outside the checkout. They read
+one JSON object on stdin and return one JSON value on stdout. They exit
+nonzero on incomplete access. Only configure adapters from host policy.
+
+- **GitHub.** Supply `transport` instead of `gh` to bridge the authenticated
+  host connection. The input contains `method`, `path` and `data`. Return
+  the decoded GitHub REST response, or the full GraphQL envelope for
+  `/graphql`. Return JSON `null` for 204. Preserve API errors and pagination.
+  The host must support the requested endpoint and verify the account.
+  Conditional remote branch deletion also needs Git push access.
+- **Review.** Supply `review_adapter` to query the trusted review service
+  when GitHub lacks an eligible approval. It receives `schema` set to
+  `auto.review/v1`, plus `repo`, `issue`, `pr`, `head` and `criteria`.
+  Echo these unchanged with `provider`, authenticated `reviewer`,
+  verifiable `source`, `verdict` and `findings`. The adapter checks current
+  review history and identity independently of repository content. Only
+  `PASS` with an empty findings list can proceed. The query repeats before
+  merge. It must never launch another review or interpret an editable
+  comment as a passing verdict.
+- **External controls.** Preserve GitHub approvals and required checks,
+  including a required app. Ambiguous merge states, more than 100 review
+  threads or unavailable controls block the CLI. Reconcile through a host
+  with the necessary capabilities. GitHub's expected head protects the PR
+  revision. Strict target freshness across unrelated external writers also
+  needs a server-side queue or up-to-date branch rule.
+
+Run `tests/test-lifecycle.sh` in the framework repository to exercise the
+isolated Git origin, host bridge, review and cleanup recovery cases.
