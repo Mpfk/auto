@@ -22,6 +22,7 @@ class CleanupReceipt(unittest.TestCase):
         self.host.branches['main']['commit']['sha'] = self.head
         self.host.info.update(headRefOid=self.head, baseRefOid=self.head)
         self.host.approval['commit_id'] = self.head
+        self.host.merge_tree = self.head
         proof = dict(schema='auto.validation/v1', repo=REPO, issue=7, pr=8, head=self.head,
                      base=self.head, missing=[], required=['unit'], preflight='PASS',
                      overall='PASS', errors=[], policy='trusted', tested_tree=self.head, coverage='complete')
