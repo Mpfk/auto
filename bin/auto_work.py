@@ -47,9 +47,19 @@ def preflight(scope, pr):
                '--runner', scope.get('runner', 'local'), '--json']
     if scope.get('adapter'):
         command += ['--adapter', str(outside_checkout(scope['adapter']))]
+    if scope.get('risk'):
+        command += ['--risk', scope['risk']]
     result = subprocess.run(command, capture_output=True, text=True)
-    require(not result.returncode, 'preflight unavailable or failed. Run auto-review-preflight --json for details')
-    return json.loads(result.stdout)
+    require(result.stdout.strip(), 'preflight unavailable. Install the matching Auto validation release')
+    try:
+        proof = json.loads(result.stdout)
+    except ValueError:
+        raise Block('incompatible preflight. Install the matching Auto validation release') from None
+    require(isinstance(proof, dict) and proof.get('schema') == 'auto.validation/v1',
+            'expected auto.validation/v1 from the trusted preflight')
+    if result.returncode:
+        proof['preflight'] = 'FAIL'
+    return proof
 
 
 def cleanup(host, scope, pr):
@@ -223,8 +233,12 @@ class Work:
         if action == 'status':
             self.result['next'] = 'validate' if pr else 'start'
             return
+        plan = plan_text(s)
+        decision = 'Gate 1 approved for the plan on this issue.'
+        if issue.get('body') != plan:
+            decision += '\n\n' + plan
+        self.record(number, 'plan', decision)
         if action == 'start':
-            self.record(number, 'plan', 'Gate 1 approved for the following scope.\n\n' + plan_text(s))
             self.label(issue, 'in-progress')
             self.start_branch(pr)
             self.result['next'] = 'validate' if pr else 'develop'
@@ -383,7 +397,9 @@ class Work:
             self.refresh(pr)
             verify_checkout(s, pr)
             proof = preflight(s, pr)
+            self.result['validation'] = proof
             require(proof.get('schema') == 'auto.validation/v1'
+                    and proof.get('coverage') == 'complete' and proof.get('tested_tree') and proof.get('policy')
                     and all(proof.get(k) == v for k, v in identity.items())
                     and proof.get('overall') == proof.get('preflight') == 'PASS'
                     and proof.get('missing') == proof.get('errors') == []
@@ -409,6 +425,7 @@ class Work:
                 f"- Finding links: `None`\n- Reviewer: {review['reviewer']} ({review['source']})\n"
                 f"- PR #{pr['number']} from `{s['repo']}:{self.branch}` into `{s['target']}` "
                 f"at `{identity['base']}`\n- Checks: {', '.join(proof['required'])}\n"
+                f"- Tested tree: `{proof['tested_tree']}`\n- Policy: `{proof['policy']}`\n"
                 f"- Criteria: {s['plan']['criteria']}\n\nGate 2 passed for this revision.")
         self.record(issue['number'], 'gate2', text + '\n\n' + self.binding(pr))
         self.dependencies()
