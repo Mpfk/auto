@@ -61,6 +61,7 @@ class Host:
                          baseRefOid=BASE, reviewThreads={'nodes': [], 'pageInfo': {'hasNextPage': False}})
         self.comments = {7: [], 8: []}
         self.writes = []
+        self.definitions = []
         self.proven = True
         self.fail_after = None
 
@@ -76,6 +77,8 @@ class Host:
         return copy.deepcopy({'issues/7': self.issue, 'pulls/8': self.pr, 'issues/8': self.pr}[path])
 
     def all(self, path, **params):
+        if path == 'labels':
+            return self.definitions
         if path == 'issues':
             return [self.issue] if self.issue else []
         if path == 'branches':
@@ -103,7 +106,10 @@ class Host:
 
     def write(self, method, path, data=None):
         self.writes.append((method, path, data))
-        if path == 'issues':
+        if path == 'labels':
+            self.definitions.append(data)
+            out = data
+        elif path == 'issues':
             self.issue = item(7, data['title'])
             self.issue['body'] = data['body']
             out = self.issue
@@ -155,6 +161,7 @@ class Lifecycle(unittest.TestCase):
                           title=self.host.issue['title'], summary='AC1 documented in tests',
                           plan={k: 'verified ' + k for k in 'scope research tenets criteria tests risks'.split()},
                           reviewers=['peer'], parent=4, cleanup=True, released=True)
+        self.scope['grant'] = dict(requester='owner', repo=REPO, implement=True, merge=True)
         self.proof = dict(schema='auto.validation/v1', repo=REPO, issue=7, pr=8, head=HEAD,
                           base=BASE, missing=[], required=['unit'], preflight='PASS',
                           overall='PASS', errors=[], policy='trusted', tested_tree=HEAD)
@@ -179,6 +186,52 @@ class Lifecycle(unittest.TestCase):
                                     capture_output=True, text=True, cwd=tempfile.gettempdir())
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(json.loads(result.stdout)['next'], 'read-only')
+
+    def test_mismatched_authority_or_coordinator_cannot_write(self):
+        grant = self.scope['grant']
+        for replacement in (None, dict(requester='guest'), dict(repo='other/project'),
+                            dict(implement=False), dict(issue=8), dict(parent=11)):
+            self.scope['grant'] = None if replacement is None else {**grant, **replacement}
+            self.assertTrue(self.command('start')['blocked'])
+        self.scope['grant'] = {**grant, 'merge': False}
+        self.assertTrue(self.command()['blocked'])
+        self.scope['grant'] = grant
+        self.scope['coordinator'] = 'wrong-user'
+        self.assertTrue(self.command('start')['blocked'])
+        self.assertFalse(self.host.writes)
+
+    def test_require_review_still_current_when_merging(self):
+        original = self.host.write
+        def revoke(method, path, data=None):
+            if 'auto/gate2/' in str(data):
+                self.host.approval['state'] = 'DISMISSED'
+            return original(method, path, data)
+        self.host.write = revoke
+        self.assertTrue(self.command()['blocked'])
+        self.assertFalse(self.host.pr['merged'])
+
+    def test_verified_label_creation_is_opt_in(self):
+        self.scope['manage_labels'] = True
+        self.assertFalse(self.command('start')['blocked'])
+        self.assertEqual([x['name'] for x in self.host.definitions], ['status/in-progress'])
+        self.assertFalse(self.command('start')['blocked'])
+        self.assertEqual(len(self.host.definitions), 1)
+
+    def test_merged_but_unrelated_or_unverified_work_preserved(self):
+        self.host.pr.update(merged=True, state='closed', merge_commit_sha=RESULT)
+        result = self.command()
+        self.assertTrue(result['merged'])
+        self.assertTrue(result['blocked'])
+        self.assertFalse(result['closed'])
+        self.clean.assert_not_called()
+
+    def test_reused_branch_after_completion_is_never_removed_again(self):
+        self.host.branches.pop('issue/7')
+        self.assertTrue(self.command()['cleanup_complete'])
+        self.host.branches['issue/7'] = branch('issue/7', OTHER)
+        self.assertFalse(self.command('status')['cleanup_complete'])
+        self.assertTrue(self.command()['blocked'])
+        self.clean.assert_called_once()
 
     def test_no_permission_from_labels_or_comments(self):
         self.scope['merge'] = False
@@ -316,6 +369,7 @@ class Lifecycle(unittest.TestCase):
         self.assertTrue(result['closed'])
         self.assertFalse(result['cleanup_complete'])
         self.clean.side_effect = None
+        self.host.branches.pop('issue/7')
         result = self.command()
         self.assertTrue(result['cleanup_complete'], result)
         self.assertEqual(self.host.issue['state'], 'closed')
@@ -395,6 +449,30 @@ class LocalCleanup(unittest.TestCase):
         self.host.extra = []
         git('commit', '-q', '--allow-empty', '-m', 'test: new')
         git('push', '-q', 'origin', 'HEAD:issue/7')
+        with self.assertRaises(auto.Block):
+            self.clean()
+        self.assertIn(git('rev-parse', 'HEAD'), git('ls-remote', 'origin', 'refs/heads/issue/7'))
+
+    def test_preserve_reused_local_branch_and_ignored_files(self):
+        Path('task/.gitignore').write_text('personal\n')
+        Path('task/personal').write_text('secret')
+        with self.assertRaises(auto.Block):
+            self.clean()
+        Path('task/.gitignore').unlink()
+        Path('task/personal').unlink()
+        git('-C', 'task', 'commit', '-q', '--allow-empty', '-m', 'test: local only')
+        with self.assertRaises(auto.Block):
+            self.clean()
+        self.assertTrue(Path('task').exists())
+
+    def test_changed_tip_between_check_and_push_survives(self):
+        original = self.host.all
+        def race(path, **params):
+            if params.get('base') == 'issue/7':
+                git('commit', '-q', '--allow-empty', '-m', 'test: new remote work')
+                git('push', '-q', 'origin', 'HEAD:issue/7')
+            return original(path, **params)
+        self.host.all = race
         with self.assertRaises(auto.Block):
             self.clean()
         self.assertIn(git('rev-parse', 'HEAD'), git('ls-remote', 'origin', 'refs/heads/issue/7'))
