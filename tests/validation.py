@@ -42,7 +42,9 @@ path = pathlib.Path(__file__).parent
 request = json.load(sys.stdin)
 with (path / "requests").open("a") as log:
     print(json.dumps(request),file=log)
-print((path / "response").read_text())
+lookup = path / "lookup"
+reply = lookup if request["operation"] == "lookup" and lookup.exists() else path / "response"
+print(reply.read_text())
 """)
         self.adapter.chmod(0o755)
 
@@ -79,7 +81,7 @@ print((path / "response").read_text())
         proc = self.call(BIN / exe, "--base", "main", "--expected-head", self.git("rev-parse", "HEAD"),
                          "--expected-base", self.git("rev-parse", "main"), "--json",
                          "--repo", "org/test", "--pr", "11", "--issue", "9", *args, ok=False)
-        details = proc.stdout + proc.stderr
+        details = f"unexpected validation outcome (expected success={ok})\n" + proc.stdout + proc.stderr
         self.assertEqual(ok, proc.returncode == 0, details)
         result = json.loads(proc.stdout)
         self.assertEqual(ok, result["overall"] == "PASS", details)
