@@ -94,7 +94,7 @@ for profile in agent on-demand github-native; do
   else
     fail "$profile workflow inventory: $(workflows "$dest")"
   fi
-  if grep -qxF 'TEST_CMD=""' "$dest/workflow.conf" &&
+  if grep -qxF 'TEST_CMD="test -s tests/run.sh && bash -eo pipefail tests/run.sh"' "$dest/workflow.conf" &&
      grep -qxF "ACTIONS_DISPATCH=$dispatch" "$dest/workflow.conf" &&
      ! grep -qE 'tests/(all|workflow-config\.sh)' "$dest/workflow.conf"; then
     pass "$profile has consumer defaults"
@@ -119,14 +119,13 @@ else
   fail "test detection has no isolated consumer checkout"
 fi
 
-# A brand new project needs setup. A project with its own tests must run them.
+# A blank project cannot pass until the consumer supplies its own suite.
 if (cd "$SNAP" && unset TEST_CMD && REPO_ROOT="$PWD" &&
     source workflow.conf && source .githooks/lib/detect.sh &&
-    { detect_test_cmd || true; } >"$OUT/setup" 2>&1 &&
-    [[ -z "$TEST_CMD" ]] && grep -q TEST_CMD "$OUT/setup"); then
-  pass "empty project asks to configure its own tests"
+    detect_test_cmd && [[ "$TEST_CMD" == *tests/run.sh* ]] && ! bash -c "$TEST_CMD"); then
+  pass "empty project fails until its test suite exists"
 else
-  fail "empty project inherits missing maintainer tests or gives no setup guidance"
+  fail "empty project omitted the required suite or passed without one"
 fi
 if (cd "$SNAP" && printf 'echo ran > tested\n' > tests/example.sh &&
     sed 's|^TEST_CMD=.*|TEST_CMD="bash tests/example.sh"|' workflow.conf > configured &&
