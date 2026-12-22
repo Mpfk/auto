@@ -64,14 +64,33 @@ trusted absolute `transport` may supply the same GitHub API as `auto-work`.
 
 1. `schedule` reads live child state. Check ownership, holds, dependencies and
    existing assignments. It reports ready issues, waiting reasons and combined
-   eligibility. No launch occurs in this read.
+   eligibility. No launch occurs in this read. Built-in hold labels are
+   matched case insensitively: `hold`, `on hold`, `do not merge`,
+   `do-not-merge`, `blocked`, `status/hold`, `status/blocked` and
+   `status/cancelled`. Trusted child scopes can add hold labels.
+   A held parent, issue or PR stops affected lifecycle mutations. The
+   coordinator and lifecycle reread the relevant records before writes,
+   including merge and cleanup. Lifecycle writes finish with a single read-only
+   GitHub GraphQL query for the issue, linked PR and parent, using the configured
+   authenticated transport. Direct recovery records also enforce these checks
+   before lifecycle advancement, resolving the linked PR from the scope's
+   approved branch (default `issue/{number}` or the host-assigned branch).
+   Missing records, identity mismatches or incomplete
+   label lists block the write. The final read reduces the race window but
+   provides no server-side lock. Remove the hold explicitly before resuming.
+   The portable pre-push issue status hook also recognizes the built-in holds.
 2. Serialize coordinator calls, including concurrent defect reports. For each
    selected child run `claim --issue 12`. Launch one isolated host worker.
    Check the actual launch receipt before `started --issue 12 --evidence ID`.
    Pass only the relevant scope and limits to the worker. The worker has no
    permission to delegate. Use a dedicated coordinator login and one active
    coordinator per request. Comments are recoverable assignment receipts,
-   never atomic locks or evidence for the merge gate.
+   never atomic locks or evidence for the merge gate. Immediately before
+   writing any assignment event, the authenticated hold snapshot includes the
+   parent, selected child and its linked PR when known from current status.
+   The selected child's custom holds apply to all three records. A closed or
+   cancelled child, closed PR, or closed or reopened parent stops the event.
+   Holds on other children leave independent assignments eligible.
 3. After a lost response, inspect the host and GitHub before restarting.
    A claim reserves paths even if launch is uncertain. Use `failed --issue 12
    --evidence ID` for a confirmed failure. After reconciling the prior worker,
@@ -82,7 +101,10 @@ trusted absolute `transport` may supply the same GitHub API as `auto-work`.
    `auto-work status`. Resume pending cleanup with `auto-work finish`.
 5. Run `close` in a clean checkout of the latest target. This checks the full
    parent checklist, reruns the authorized combined acceptance command, checks
-   child outcomes again and verifies closure. Use a meaningful acceptance suite
+   child outcomes again and verifies closure. Immediately before recording
+   acceptance and again before closing, recheck every child's eligibility and
+   read the parent, child issues and linked PR holds together. A hold on a
+   completed child also prevents acceptance or closure. Use a meaningful acceptance suite
    in an isolated host with no release credentials. A failure leaves the parent
    open. Record the reproduction, repair it and repeat combined verification.
 
@@ -97,7 +119,21 @@ this workflow. Use the project's private channel instead.
 Search existing tickets by symptom and component. Run `repair` to reconcile
 matches and reciprocal links. Authorize creation with `grant.file_findings`.
 A separate `finding.tracker` must match `grant.tracker`. Reuse the linked
-ticket across retries. Verify its resolution separately. A ticket never
+ticket across retries. Holds on the originating issue, its parent or the
+target ticket stop filing or linking findings as applicable. Immediately before
+creation, repair reads the originating issue and parent together through an
+authenticated hold snapshot. Before either reciprocal comment, it includes the
+existing target ticket in that same snapshot when all records share a
+repository. For a separate authorized tracker, repair reads both repositories
+through the configured authenticated transport, checking the destination
+repository last before each reciprocal comment. Creation checks the originating
+repository immediately before filing in the tracker. Cancelled issues block
+repair. Findings from completed issues remain supported. Resume after the hold
+is removed. A consolidated query reduces the window between record reads and
+the write, and GitHub offers no atomic hold-check-and-write operation. Separate
+repositories require separate reads, so a hold arriving in the earlier
+repository after its snapshot can still race the write.
+Verify the ticket's resolution separately. A ticket never
 clears a blocker. Queue a repair outside the current scope. For an authorized
 repair, add one child scope with a fresh agent session, reproduction, allowed
 paths and dependencies. A different session verifies the fix.

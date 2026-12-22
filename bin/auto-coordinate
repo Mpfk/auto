@@ -11,6 +11,7 @@ import sys
 from urllib.parse import quote
 
 sys.dont_write_bytecode = True
+from auto_host import holds
 BIN = Path(__file__).resolve().parent
 ROOT = BIN.parent
 CONTRACT = "AUTO-CORE-v2"
@@ -129,19 +130,32 @@ def comments(gh, issue):
     return gh.all(f"issues/{issue}/comments")
 
 
-def note(gh, issue, body, actor):
+def note(gh, issue, body, actor, before_write=lambda: None):
     def lookup():
         return any(c["user"]["login"] == actor and c["body"] == body for c in comments(gh, issue))
     if not lookup():
+        before_write()
         gh.write("POST", f"issues/{issue}/comments", dict(body=body))
         require(lookup(), "comment not confirmed, reread before retrying")
 
 
-def holds(issue):
-    return any(label["name"].casefold() in
-               ("hold", "on hold", "status/blocked", "status/cancelled", "do-not-merge",
-                "blocked", "status/hold", "do not merge")
-               for label in issue.get("labels", []))
+def hold_snapshot(host, issues, prs=None):
+    """Use the authenticated consolidated read, with a sequential fixture fallback."""
+    prs = prs or {}
+    if hasattr(host, "check_hold_snapshot"):
+        return host.check_hold_snapshot(issues, prs)
+    snapshot = {}
+    for prefix, endpoint, records in (("issue", "issues", issues), ("pr", "pulls", prs)):
+        for number, custom in records.items():
+            item = host.get(f"{endpoint}/{number}")
+            require(item.get("number", number) == number and isinstance(item.get("labels"), list),
+                    "missing or mismatched hold record")
+            require(not holds(item, custom) and item.get("state_reason") != "not_planned",
+                    "explicit hold or cancellation")
+            require(prefix != "issue" or "pull_request" not in item, "expected issue")
+            snapshot[f"{prefix}{number}"] = dict(
+                state=item["state"].upper(), stateReason=(item.get("state_reason") or "").upper())
+    return snapshot
 
 
 def repair(gh, req, actor, transport):
@@ -152,9 +166,28 @@ def repair(gh, req, actor, transport):
     tracker = finding.get("tracker", req["repo"])
     require(REPO.fullmatch(tracker) and tracker in (req["repo"], req["grant"].get("tracker")),
             "tracker outside request")
-    target = gh if tracker == req["repo"] else GitHub(tracker, transport=transport)
+    target = gh if tracker.casefold() == req["repo"].casefold() else GitHub(tracker, transport=transport)
     source = req.get("issue") or req.get("parent")
     require(type(source) is int and source > 0, "missing originating issue")
+    origins = {source}
+    if req.get("parent") is not None:
+        require(type(req["parent"]) is int and req["parent"] > 0, "invalid originating parent")
+        origins.add(req["parent"])
+
+    def check_hold(host, number):
+        issue = host.get(f"issues/{number}")
+        require(isinstance(issue.get("labels"), list), "missing labels; verify hold state")
+        require(not holds(issue, req.get("hold_labels", []))
+                and issue.get("state_reason") != "not_planned", f"issue #{number} is held or cancelled")
+
+    def check_origins():
+        for number in sorted(origins):
+            check_hold(gh, number)
+
+    custom = req.get("hold_labels", [])
+    # Recheck the source before the parent in sequential fixtures.
+    origin_records = {number: custom for number in (source, *sorted(origins - {source}))}
+
     marker = f"<!-- auto.finding/v1 {key} -->"
     title = f"fix({component}): {symptom}"
     required = ("reproduction", "criteria")
@@ -172,17 +205,33 @@ def repair(gh, req, actor, transport):
                 hits.append(ticket)
         require(len(hits) <= 1, "multiple matching tickets, reconcile first")
         return hits[0] if hits else None
+    check_origins()
     ticket = search()
     if ticket is None:
         require(req["grant"].get("file_findings") is True, "queue finding for the authorized tracker")
+        check_origins()
+        hold_snapshot(gh, origin_records)
         target.write("POST", "issues", dict(title=title, body=body))
         ticket = search()
         require(ticket, "ticket write unconfirmed, reconcile before retry")
     number = ticket["number"]
-    require(tracker != req["repo"] or number != source, "same issue, repair in scope")
+    require(target is not gh or number != source, "same issue, repair in scope")
+    def check_links(destination):
+        check_hold(target, number)
+        check_origins()
+        if target is gh:
+            hold_snapshot(gh, {**origin_records, number: custom})
+        elif destination is target:
+            hold_snapshot(gh, origin_records)
+            hold_snapshot(target, {number: custom})
+        else:
+            hold_snapshot(target, {number: custom})
+            hold_snapshot(gh, origin_records)
+
+    check_links(gh)
     if origin not in (ticket.get("body") or ""):
-        note(target, number, f"Related to {origin}", actor)
-    note(gh, source, f"Related finding {tracker}#{number} {marker}", actor)
+        note(target, number, f"Related to {origin}", actor, lambda: check_links(target))
+    note(gh, source, f"Related finding {tracker}#{number} {marker}", actor, lambda: check_links(gh))
     return dict(ticket=f"{tracker}#{number}", state=ticket["state"], assigned=False,
                 next="verify existing result" if ticket["state"] == "closed" else "schedule if authorized")
 
@@ -198,7 +247,7 @@ def assignment_history(records, actor, parent):
     return history
 
 
-def assign(gh, req, actor, events, result, args, jobs):
+def assign(gh, req, actor, events, result, args, jobs, before_write=lambda: None):
     i, action = args.issue, args.action
     require(i in jobs, "unknown child")
     child, previous = jobs[i], events.get(i, {})
@@ -219,7 +268,8 @@ def assign(gh, req, actor, events, result, args, jobs):
     event = dict(parent=req["parent"], issue=i, writer=child["writer"], state=state,
                  attempt=attempt, evidence=args.evidence or "")
     data = json.dumps(event, sort_keys=True).replace("--", "\\u002d\\u002d")
-    note(gh, req["parent"], f"{EVENT}{data} -->\n#{i} · {state} · {child['writer']} · attempt {attempt}", actor)
+    note(gh, req["parent"], f"{EVENT}{data} -->\n#{i} · {state} · {child['writer']} · attempt {attempt}",
+         actor, before_write)
     require(assignment_history(comments(gh, req["parent"]), actor, req["parent"]).get(i) == event,
             "assignment changed, reconcile before launching")
     return event
@@ -264,26 +314,50 @@ def close_parent(req, gh, actor, parent, jobs):
     command = req["combined"]
     require(isinstance(command, list) and command and all(isinstance(arg, str) for arg in command),
             "combined acceptance command required")
+    custom_holds = [label for child in jobs.values() for label in child.get("hold_labels", [])]
     def confirm():
         fresh = gh.get(endpoint)
         require(not any(event.get("event") == "reopened" for event in gh.all(endpoint + "/events")),
                 "parent reopened after previous work, reconcile the new request")
-        require(not holds(fresh) and fresh["state"] == "open"
+        require(not holds(fresh, custom_holds) and fresh["state"] == "open"
                 and fresh.get("state_reason") != "reopened", "parent closed, reopened or held")
         require(git("rev-parse", "HEAD") == revision == gh.get(target)["sha"]
                 and not git("status", "--porcelain"), "use a clean checkout of the current target")
         listed = set(map(int, re.findall(r"(?m)^\s*[-*] \[[xX ]\] #(\d+)\b", fresh.get("body") or "")))
         require(listed == jobs.keys(), "parent checklist and trusted children disagree")
+    def confirm_children():
+        confirm()
+        fresh, states = inspect_children(req)
+        require(fresh == jobs and schedule(list(fresh.values()), states, {})["complete"],
+                "child state changed during acceptance")
+        if hasattr(gh, "check_hold_snapshot"):
+            issues = {i: child.get("hold_labels", []) for i, child in jobs.items()}
+            issues[number] = custom_holds
+            prs = {}
+            for i, state in states.items():
+                pr = state.get("pr")
+                require(type(pr) is int and pr > 0 and pr not in prs,
+                        "missing or ambiguous completed child PR")
+                prs[pr] = issues[i]
+            snapshot = gh.check_hold_snapshot(issues, prs)
+            parent_item = snapshot[f"issue{number}"]
+            require(parent_item["state"] == "OPEN" and parent_item["stateReason"] != "REOPENED",
+                    "parent closed or reopened")
+            require(all(snapshot[f"issue{i}"]["state"] == "CLOSED" for i in jobs)
+                    and all(snapshot[f"pr{pr}"]["state"] == "MERGED" for pr in prs),
+                    "child state changed during acceptance")
+
     def finish_labels():
         from auto_work import STATES
         def managed():
             item = gh.get(endpoint)
             require(item["state"] == "closed" and item.get("state_reason") == "completed"
-                    and not holds(item), "parent closure pending or held")
+                    and not holds(item, custom_holds), "parent closure pending or held")
             return {entry["name"] for entry in item["labels"]} & STATES
         if "status/done" not in managed():
             gh.write("POST", endpoint + "/labels", dict(labels=["status/done"]))
         for label in managed() - {"status/done"}:
+            managed()
             gh.write("DELETE", endpoint + "/labels/" + quote(label, safe=""), None)
         require(managed() == {"status/done"}, "parent label update pending")
     if parent["state"] == "closed":
@@ -298,13 +372,10 @@ def close_parent(req, gh, actor, parent, jobs):
     run = subprocess.run(command, stdout=sys.stderr, stdin=subprocess.DEVNULL,
                          timeout=req.get("timeout", 900), env=test_env)
     require(run.returncode == 0, "combined acceptance failed, keep parent open and repair")
-    fresh, states = inspect_children(req)
-    require(fresh == jobs and schedule(list(fresh.values()), states, {})["complete"],
-            "child state changed during acceptance")
-    confirm()
+    confirm_children()
     note(gh, number, f"Combined acceptance passed at {revision} for " +
-         ", ".join(f"#{i}" for i in jobs) + ". Child merges and cleanup verified.", actor)
-    confirm()
+         ", ".join(f"#{i}" for i in jobs) + ". Child merges and cleanup verified.", actor, confirm_children)
+    confirm_children()
     gh.write("PATCH", endpoint, dict(state="closed", state_reason="completed"))
     finish_labels()
     return dict(closed=True, parent=number, commit=revision)
@@ -329,6 +400,9 @@ def coordinate(req, args):
     jobs, states = inspect_children(req)
     events = assignment_history(comments(gh, n), actor, n)
     require(events.keys() <= jobs.keys(), "assigned child missing from request")
+    parent = gh.get(f"issues/{n}")
+    require(not holds(parent) and parent.get("state_reason") != "reopened"
+            and (parent["state"] == "open" or args.action == "close"), "held or closed parent")
     result = schedule(list(jobs.values()), states, events, req.get("limit", 2))
     if args.action == "schedule":
         return result
@@ -337,7 +411,27 @@ def coordinate(req, args):
         return close_parent(req, gh, actor, parent, jobs)
     require(args.issue in jobs and not any(states[args.issue].get(k)
             for k in ("merged", "closed", "blocked")), "child unavailable")
-    return assign(gh, req, actor, events, result, args, jobs)
+    def confirm_assignment():
+        fresh, current = inspect_children(req)
+        require(fresh == jobs and not any(current[args.issue].get(k)
+                for k in ("merged", "closed", "blocked")), "child unavailable")
+        custom = req.get("hold_labels", []) + jobs[args.issue].get("hold_labels", [])
+        parent = gh.get(f"issues/{n}")
+        require(parent["state"] == "open"
+                and not holds(parent, custom)
+                and parent.get("state_reason") != "reopened", "parent closed, reopened or held")
+        pr = current[args.issue].get("pr")
+        previous_pr = states[args.issue].get("pr")
+        require(previous_pr is None or previous_pr == pr, "linked PR changed")
+        snapshot = hold_snapshot(gh, {n: custom, args.issue: custom},
+                                 {pr: custom} if pr is not None else {})
+        require(snapshot[f"issue{n}"]["state"] == "OPEN"
+                and snapshot[f"issue{n}"]["stateReason"] != "REOPENED",
+                "parent closed or reopened")
+        require(snapshot[f"issue{args.issue}"]["state"] == "OPEN"
+                and (pr is None or snapshot[f"pr{pr}"]["state"] == "OPEN"),
+                "child or linked PR unavailable")
+    return assign(gh, req, actor, events, result, args, jobs, confirm_assignment)
 
 
 def main():
