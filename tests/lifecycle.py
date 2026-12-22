@@ -50,6 +50,8 @@ def pull(head, base):
 class Host:
     """Only authenticated reads and observed mutations can change hosted state."""
     def __init__(self):
+        self.parent = item(4, 'feat(ui): improve keyboard support')
+        self.events = []
         self.issue = item(7, 'feat(ui): add shortcuts')
         self.pr = pull(HEAD, BASE)
         self.approval = dict(id=2, user={'login': 'peer'}, commit_id=HEAD, state='APPROVED',
@@ -74,9 +76,11 @@ class Host:
             return dict(status='ahead' if self.proven else 'diverged', merge_base_commit={'sha': RESULT})
         if path.startswith('branches/'):
             return copy.deepcopy(self.branches[unquote(path[9:])])
-        return copy.deepcopy({'issues/7': self.issue, 'pulls/8': self.pr, 'issues/8': self.pr}[path])
+        return copy.deepcopy({'issues/4': self.parent, 'issues/7': self.issue, 'pulls/8': self.pr, 'issues/8': self.pr}[path])
 
     def all(self, path, **params):
+        if path == 'issues/7/events':
+            return self.events
         if path == 'labels':
             return self.definitions
         if path == 'issues':
@@ -120,7 +124,7 @@ class Host:
         elif path == 'pulls/8/merge':
             if data['sha'] != self.pr['head']['sha']:
                 raise auto.Block('stale merge')
-            self.pr.update(state='closed', merged=True, merge_commit_sha=RESULT)
+            self.pr.update(state='closed', merged=True, merge_commit_sha=RESULT, merged_at='2026-03-01T10:00:00Z')
             self.branches['main'] = branch('main', RESULT)
             out = {'merged': True}
         elif path == 'git/refs':
@@ -224,6 +228,65 @@ class Lifecycle(unittest.TestCase):
         self.assertTrue(result['blocked'])
         self.assertFalse(result['closed'])
         self.clean.assert_not_called()
+
+    def test_reopened_after_completed_cleanup_preserves_issue_and_reused_branch(self):
+        self.host.branches.pop('issue/7')
+        self.assertTrue(self.command()['cleanup_complete'])
+        self.host.issue.update(state='open', state_reason=None)
+        self.host.branches['issue/7'] = branch('issue/7', OTHER)
+        count = len(self.host.writes)
+        result = self.command()
+        self.assertTrue(result['blocked'])
+        self.assertFalse(result['closed'])
+        self.assertFalse(result['cleanup_complete'])
+        self.assertEqual(self.host.issue['state'], 'open')
+        self.assertEqual(count, len(self.host.writes))
+        self.clean.assert_called_once()
+
+    def test_reopened_during_pending_cleanup_preserves_new_work(self):
+        self.clean.side_effect = auto.Block('new local commits')
+        self.assertTrue(self.command()['closed'])
+        self.host.issue.update(state='open', state_reason=None)
+        self.host.branches['issue/7'] = branch('issue/7', OTHER)
+        count = len(self.host.writes)
+        self.assertTrue(self.command()['blocked'])
+        self.assertEqual(count, len(self.host.writes))
+        self.assertEqual(self.host.issue['state'], 'open')
+        self.clean.assert_called_once()
+
+    def test_reopened_before_cleanup_receipt_survives_lost_close_response(self):
+        self.host.fail_after = 'issues/7'
+        self.assertTrue(self.command()['blocked'])
+        self.host.issue.update(state='open', state_reason='reopened')
+        count = len(self.host.writes)
+        self.assertTrue(self.command()['blocked'])
+        self.host.issue.update(state='open', state_reason=None)
+        self.host.events = [{'event': 'reopened', 'created_at': '2026-03-01T11:00:00Z'}]
+        self.assertTrue(self.command()['blocked'])
+        self.assertEqual(count, len(self.host.writes))
+        self.clean.assert_not_called()
+
+    def test_held_or_cancelled_parent_blocks_every_child_write(self):
+        for mode in ('status/blocked', 'status/cancelled', 'hold'):
+            self.host.parent['labels'] = [{'name': mode}]
+            for step in ('start', 'draft', 'finish'):
+                self.assertTrue(self.command(step)['blocked'])
+        self.host.parent.update(labels=[], state='closed', state_reason='not_planned')
+        self.host.issue = self.host.pr = None
+        self.scope.pop('issue')
+        self.assertTrue(self.command('start')['blocked'])
+        self.assertFalse(self.host.writes)
+
+    def test_hold_added_to_parent_at_final_check_stops_merge(self):
+        original = self.host.graph
+        def hold_parent(query, **variables):
+            if any('auto/gate2/' in c['body'] for c in self.host.comments[7]):
+                self.host.parent['labels'] = [{'name': 'hold'}]
+            return original(query, **variables)
+        self.host.graph = hold_parent
+        self.assertTrue(self.command()['blocked'])
+        self.assertFalse(self.host.pr['merged'])
+        self.assertFalse(any(p == 'pulls/8/merge' for _, p, _ in self.host.writes))
 
     def test_reused_branch_after_completion_is_never_removed_again(self):
         self.host.branches.pop('issue/7')
