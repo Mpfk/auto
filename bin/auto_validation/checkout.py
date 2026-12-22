@@ -102,6 +102,8 @@ class Checkout:
         self.paths = files("diff", f"{self.base}...{self.head}")
         self.base_files = set(git("ls-tree", "-r", "--name-only", "-z", self.base).split("\0"))
         self.config = settings(self.base_file("workflow.conf")) if self.exists("workflow.conf") else {}
+        roots = self.config.get("TEST_DIRS", DEFAULT_TESTS).split()
+        self.test_paths = [":(literal)" + root.rstrip("/") for root in roots]
         self.tmp = tmp
         self.env = {
             "PATH": os.environ.get("PATH", os.defpath), "HOME": str(tmp), "TMPDIR": str(tmp),
@@ -147,9 +149,7 @@ class Checkout:
             if test_source:
                 # Restore even delegated helpers from Red, never from the candidate.
                 # Only touch this disposable clone. New tests still run in the full suite.
-                roots = self.config.get("TEST_DIRS", DEFAULT_TESTS).split()
-                paths = [":(literal)" + root.rstrip("/") for root in roots]
-                tracked = git("ls-tree", "-z", test_source, "--", *paths, cwd=work, env=env)
+                tracked = git("ls-tree", "-z", test_source, "--", *self.test_paths, cwd=work, env=env)
                 original = [":(literal)" + row.partition("\t")[2] for row in tracked.split("\0") if row]
                 git("restore", "--source", test_source, "--worktree", "--", *original, cwd=work, env=env)
             result = subprocess.run(command, cwd=work, env=env, text=True,
@@ -184,13 +184,19 @@ class Checkout:
                         re.search("command not found|bad interpreter|ModuleNotFoundError", output)):
                     errors.append(f"TDD: {script} did not reproduce the expected red assertion at {red}")
                     continue
+                original_roots = self.git("ls-tree", "-z", red, "--", *self.test_paths)
                 for revision in dict.fromkeys([*greens, self.integration]):
                     if self.git("ls-tree", "-z", revision, "--", ":(literal)" + script) != entry:
                         errors.append(f"TDD: test suite removed or replaced {script} at {revision}")
                         continue
                     self.checkout(revision)
-                    if self.execute(command, test_source=red)[0]:
+                    # Tree entries include the object IDs and modes of the test roots.
+                    # Identical roots need only one replay in the actual candidate.
+                    changed_roots = self.git("ls-tree", "-z", revision, "--", *self.test_paths) != original_roots
+                    if self.execute(command, test_source=red if changed_roots else None)[0]:
                         errors.append(f"TDD: {script} did not turn green at {revision}")
+                    elif changed_roots and self.execute(command)[0]:
+                        errors.append(f"TDD: {script} failed in the unmodified candidate at {revision}")
         if pairs:
             self.checkout(self.integration)
 

@@ -23,7 +23,10 @@ failing and passing command results, criteria mapping, docs, risk and rollback.
    passing change. Preflight requires this evidence even on an older base
    with no replay setting or `TDD_REPLAY=optional`. Keep the named script
    intact. The verifier replays the original tests and helpers at Green and
-   against the integration tree. Use a fresh Red for each later behavior
+   against the integration tree. The named proof must also pass with the
+   candidate's actual tests and helpers, including when the approved suite
+   does not invoke that proof. Identical test roots require only one replay.
+   Use a fresh Red for each later behavior
    change. A `refactor` of the same implementation paths may reuse a cycle
    only while its tests stay green. Reviewers check that the assertions cover
    the actual changes and the refactor preserves behavior. See
