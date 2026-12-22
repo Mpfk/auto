@@ -77,6 +77,7 @@ class Validation:
         result.update(self.identity, issue=args.issue, required=sorted(self.checks), attempts=[], reused=[],
                       missing=sorted(self.checks), availability={}, coverage="incomplete")
         self.found = {}
+        self.completed_numbers = {}
         self.waiting_for = {}
         self.pending = set()
         self.action = None
@@ -106,11 +107,8 @@ class Validation:
                     spec = self.checks.get(key)
                     if not (spec and provider in spec["providers"] and check.get("command") == spec["command"]):
                         continue
-                    # Old successful observations cannot certify the current proof
-                    # contract. Preserve unresolved failures and in-flight attempts.
-                    if check.get("inputs") != spec["inputs"] and not (
-                            check.get("inputs") == self.legacy_inputs[key]
-                            and not (attempt.get("outcome") == check.get("result") == "PASS")):
+                    legacy = check.get("inputs") == self.legacy_inputs[key]
+                    if check.get("inputs") != spec["inputs"] and not legacy:
                         continue
                     execution = (key, provider, attempt.get("id"))
                     number = attempt.get("number")
@@ -130,6 +128,12 @@ class Validation:
                         continue
                     if check["result"] == "PASS" and not re.search(spec.get("environment", ""), attempt["environment"]):
                         continue
+                    # Reconcile terminal observations independently of coverage.
+                    # Obsolete successes cannot supersede recorded failures or
+                    # establish current execution proof.
+                    self.completed_numbers[execution] = max(number, self.completed_numbers.get(execution, 0))
+                    if legacy and check["result"] == "PASS":
+                        continue
                     previous = self.found.get(execution)
                     # Keep other executions independent. If two observations of
                     # the same attempt disagree, a recorded failure wins.
@@ -139,9 +143,12 @@ class Validation:
 
     def collect(self):
         self.pending = {execution[0] for execution, minimum in self.waiting_for.items()
-                        if self.found.get(execution, {}).get("number", 0) < minimum}
+                        if self.completed_numbers.get(execution, 0) < minimum}
         successful, failed = set(), set()
-        for (key, _, _), attempt in self.found.items():
+        for execution, attempt in self.found.items():
+            key = execution[0]
+            if attempt["outcome"] == "PASS" and attempt["number"] < self.completed_numbers[execution]:
+                continue
             if attempt not in self.result["attempts"]:
                 self.result["attempts"].append(attempt)
             if attempt["outcome"] == "FAIL":
@@ -183,7 +190,9 @@ class Validation:
         attempt = dict(id=run_id, number=number, runner=provider, provider=provider, started_at=started,
                        environment=environment,
                        finished_at=now(), executed=[execution], skipped=[], outcome=outcome)
-        self.found[(name, provider, run_id)] = attempt
+        key = (name, provider, run_id)
+        self.found[key] = attempt
+        self.completed_numbers[key] = max(number, self.completed_numbers.get(key, 0))
 
     def run(self):
         args, result = self.args, self.result
