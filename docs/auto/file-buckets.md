@@ -61,7 +61,6 @@ freely. To pick up newer upstream versions you re-copy by hand (see
 | `.github/pull_request_template.md` | PR checklist — enforces framework gates |
 | `.github/workflows/pr-checks.yml` | GitHub-native caller of upstream PR checks |
 | `.github/workflows/copilot-setup-steps.yml` | GitHub-native hosted agent setup |
-| `.github/workflows/auto-validate.yml` and `.github/auto/dispatch.py` | On-demand validation only |
 | `docs/auto/` (consumer-facing files) | Auto's consumer documentation |
 | `CLAUDE.md` | Framework instructions + project instructions (see note below) |
 

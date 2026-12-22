@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from auto_validation.checkout import Checkout, git, staged
@@ -34,11 +33,7 @@ def parser(action):
         p.add_argument("--provider", default="independent", help="Display identifier only")
         p.add_argument("--findings-file", type=Path)
         p.add_argument("--native-status", default="completed")
-    else:
-        p.add_argument("--only-actions", action="store_true", help="Trusted workflow only")
-        p.add_argument("--expected-policy")
-        p.add_argument("--checks", help="Workflow dispatch check IDs as a JSON array")
-    p.set_defaults(only_actions=False, expected_policy=None, provider="independent")
+    p.set_defaults(provider="independent")
     return p
 
 
@@ -48,13 +43,6 @@ def check_options(args):
                 "Invalid repository slug")
     require(args.pr is None or args.pr > 0, "Invalid PR")
     require(re.fullmatch(r"[\w.-]+", args.provider), "Invalid reviewer ID")
-    require((args.runner == "github-actions") == args.only_actions, "Only the Actions workflow may use this runner")
-    if args.only_actions:
-        require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_RUN_ID")
-                and os.environ.get("GITHUB_RUN_ATTEMPT") and args.repo and args.pr and args.expected_base
-                and args.checks and args.expected_policy and not args.adapter, "Incomplete Actions job identity")
-    else:
-        require(not getattr(args, "checks", None), "Only the Actions workflow can request a subset")
 
 
 def main(action):
@@ -91,7 +79,7 @@ def main(action):
             if not errors:
                 validation.run()
     except (ValueError, KeyError, TypeError, OSError, AttributeError, subprocess.SubprocessError,
-            re.error, zipfile.BadZipFile) as error:
+            re.error) as error:
         errors.append(str(error))
     passed = not errors and result["overall"] == "PASS"
     if action == "preflight" and not args.plan:

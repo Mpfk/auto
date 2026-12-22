@@ -8,12 +8,12 @@
 #
 #   --out DIR          Build into an empty or new directory for inspection.
 #   --push             Replace the template repo with the chosen profile.
-#   --profile PROFILE  agent (default), on-demand, or github-native.
+#   --profile PROFILE  agent (default) or github-native.
 #   --ref REF          Source Git ref to snapshot (default HEAD).
 #   --repo SLUG        Template repo for --push (default Mpfk/auto-template).
 #   -h, --help         Show this help.
 #
-# agent ships no workflows. on-demand adds only a manual validation workflow.
+# agent ships no workflows.
 # github-native includes hosted Copilot setup and the @v1 reusable PR caller.
 # Publication requires separate authorization and your own Git credentials.
 set -euo pipefail
@@ -42,8 +42,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$PROFILE" in
-  agent|on-demand|github-native) ;;
-  *) die "unknown profile '$PROFILE' (choose agent, on-demand, or github-native)" ;;
+  agent|github-native) ;;
+  *) die "unknown profile '$PROFILE' (choose agent or github-native)" ;;
 esac
 [[ "$DO_PUSH" -eq 0 || -z "$OUT" ]] || die "choose one of --out and --push"
 [[ "$DO_PUSH" -eq 1 || -n "$OUT" ]] || die "specify --out DIR or --push (try --help)"
@@ -63,31 +63,19 @@ build_snapshot() {
   # active in consumer repositories by accident.
   local workflows="$dest/.github/workflows"
   local assets="$dest/.github/auto-profiles"
-  local dispatch=disabled
   rm -rf "$workflows"
   mkdir -p "$workflows"
   # Consumers designate their own reviewers.
   rm -f "$dest/.github/CODEOWNERS"
-  case "$PROFILE" in
-    on-demand)
-      if [[ "$DO_PUSH" -eq 1 && ! -x "$dest/bin/auto-validate" ]]; then
-        die "the on-demand profile requires a release with bin/auto-validate"
-      fi
-      dispatch=last-resort
-      mkdir -p "$dest/.github/auto"
-      cp "$assets/auto-validate.yml" "$workflows/"
-      cp "$assets/dispatch.py" "$dest/.github/auto/"
-      ;;
-    github-native)
-      git -C "$REPO_ROOT" show "$REF:.github/workflows/copilot-setup-steps.yml" > "$workflows/copilot-setup-steps.yml"
-      cp "$assets/pr-checks.yml" "$workflows/"
-      ;;
-  esac
+  if [[ "$PROFILE" == github-native ]]; then
+    git -C "$REPO_ROOT" show "$REF:.github/workflows/copilot-setup-steps.yml" > "$workflows/copilot-setup-steps.yml"
+    cp "$assets/pr-checks.yml" "$workflows/"
+  fi
   rm -rf "$assets"
 
   # Keep the source configuration format and defaults, never the framework's
   # own test suite. Never source a snapshot's configuration in the publisher.
-  awk -v dispatch="$dispatch" '
+  awk '
     /^TEST_CMD=/ {
       # The approved base must name a suite before the first project PR.
       print "# Supply tests/run.sh in your first PR. See docs/auto/auto-template-repo.md."
@@ -95,12 +83,9 @@ build_snapshot() {
       tests=1
       next
     }
-    /^ACTIONS_DISPATCH=/ { next }
+    /^ACTIONS_DISPATCH=disabled$/ { next }
     { print }
-    END {
-      if (!tests) exit 1
-      print "ACTIONS_DISPATCH=" dispatch
-    }
+    END { if (!tests) exit 1 }
   ' "$dest/workflow.conf" > "$dest/workflow.conf.new" || die "missing TEST_CMD in workflow.conf"
   mv "$dest/workflow.conf.new" "$dest/workflow.conf"
 

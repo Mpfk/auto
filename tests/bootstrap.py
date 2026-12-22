@@ -58,7 +58,7 @@ class Bootstrap(unittest.TestCase):
         self.commit("feat: deliver ready value")
 
     def test_first_red_green_and_next_policy(self):
-        for profile in ("agent", "on-demand", "github-native"):
+        for profile in ("agent", "github-native"):
             with self.subTest(profile=profile):
                 self.export(profile)
                 self.first_change("bash tests/value.sh\n")

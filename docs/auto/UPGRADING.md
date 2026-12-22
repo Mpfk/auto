@@ -1,9 +1,9 @@
 # Upgrading Auto
 
 Automatic CI updates below apply only to existing `@v1` callers and the
-`github-native` profile. The `agent` and `on-demand` profiles have no reusable
-caller. Changing the validation mode cannot remove an event trigger. New
-profiles are previews until separately published.
+`github-native` profile. The default `agent` profile has no reusable caller.
+Changing the validation mode cannot remove an event trigger. New profiles
+are previews until separately published.
 
 Before migrating, inventory triggers, required check names and app IDs, branch
 rules, merge queues, external deployments and approvals. Rehearse equivalent
@@ -19,6 +19,32 @@ For the general release process (versioning, tagging, CHANGELOG), see
 [release-process.md](https://github.com/Mpfk/auto/blob/main/docs/auto/release-process.md).
 
 ---
+
+## Retiring on-demand validation
+
+The `on-demand` profile and its runner have been removed. Existing project
+files and GitHub settings stay unchanged until their owners migrate them.
+The old `ACTIONS_DISPATCH=disabled` setting is harmless and can be removed.
+
+1. Inventory outstanding attempts, failures and required checks. Reconcile them
+   with the previous trusted runtime. Keep that runtime available during the
+   policy transition because validation reads the approved base.
+2. For each `github-actions` mode, provider or hybrid assignment, preserve the
+   underlying test, platform and toolchain requirements. Prove equivalent
+   coverage in an approved local or workspace environment. A Linux check can
+   use [an environment constraint](validation.md#when-a-capability-is-missing).
+   Keep any external required check in force. If equivalent coverage is
+   unavailable, stop the upgrade.
+3. In a reviewed change, select an eligible validation mode, remove
+   `ACTIONS_DISPATCH=last-resort` and retire the old Auto-owned
+   `.github/workflows/auto-validate.yml` and `.github/auto/dispatch.py` if
+   present. Preserve project-owned workflows. Replace the runtime as a unit,
+   including removal of the obsolete `bin/auto_validation/actions.py`.
+4. Choose `agent` for workspace checks or `github-native` for additional hosted
+   PR checks. Update callers of the removed `--only-actions`, `--checks` and
+   `--expected-policy` flags. Verify the new base and repeat required checks
+   whose old execution proof no longer matches. Roll back the configuration
+   and runtime together if needed.
 
 ## The two kinds of upgrade
 

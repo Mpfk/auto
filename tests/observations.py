@@ -1,10 +1,9 @@
 """A trusted provider can send a complete history in either order."""
 
 from copy import deepcopy
-import os
 import unittest
 
-from validation import BIN, CHECKS, Fixture
+from validation import CHECKS, Fixture
 
 
 def observation(report, outcome, number, execution=None):
@@ -60,23 +59,6 @@ class Observations(Fixture):
             result = self.validate(*self.history(*records), ok=False)
             self.assertEqual("FAIL", result["overall"])
             self.assertIn("failed", str(result["errors"]))
-
-    def test_fork_is_ineligible_for_dispatch_but_can_validate(self):
-        gh = self.root / "gh"
-        gh.write_bytes((BIN.parent / "tests/fake-gh").read_bytes())
-        gh.chmod(0o755)
-        self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
-        self.write(".github/workflows/auto-validate.yml", "on: workflow_dispatch")
-        self.setup(config="ACTIONS_DISPATCH=last-resort\n")
-        self.change()
-        (self.root / "head").write_text(self.git("rev-parse", "HEAD"))
-        (self.root / "base").write_text(self.git("rev-parse", "main"))
-        (self.root / "mode").write_text("fork")
-        result = self.validate("--runner", "workspace")
-        self.assertEqual(3, len(result["attempts"]))
-        self.assertFalse((self.root / "submissions").exists())
-        (self.root / "head").write_text("a" * 40)
-        self.validate("--runner", "workspace", ok=False)
 
 
 if __name__ == "__main__":

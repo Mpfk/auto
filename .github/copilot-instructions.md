@@ -8,6 +8,6 @@ See `docs/auto/copilot-cloud-setup.md` for GitHub access.
 Run `bin/setup-hooks` in every native checkout and worktree. Respect the trusted
 request and explicit draft or planning limits. Apply project tenets, record
 Gate 1 on the issue, and commit a failing test first. Keep a linked draft PR
-until required evidence and an independent review are verified. If GitHub
-Actions are unavailable, apply `docs/auto/validation.md`. Recheck external
+until required evidence and an independent review are verified. Apply
+`docs/auto/validation.md` locally or in an approved workspace. Recheck external
 controls, merge only under delegated authority and verify cleanup.

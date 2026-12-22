@@ -44,8 +44,10 @@ Before rollout, run a plain request from a fresh Cloud task in both a native
 and a portable fixture, without desktop connectivity and with Actions disabled.
 Include a high-risk change and two isolated workers. Interrupt after merge,
 resume from another task, retain verified checks, rerun an unverifiable one
-and prove issue and branch cleanup. Repeat with Actions available, count all
-workflow runs and compare coverage. Record actual evidence and host versions.
+and prove issue and branch cleanup. Repeat with Actions available and require
+zero Auto workflow runs in Agent Native. Test an unavailable tool and verify
+the draft remains blocked until the capability is restored. Check GitHub
+Native separately. Record actual evidence and host versions.
 An offline fixture alone cannot certify Cloud readiness.
 
 ## Native GitHub review
