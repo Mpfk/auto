@@ -24,14 +24,14 @@ class DispatchTest(unittest.TestCase):
     def setUp(self):
         head, base, policy = "1" * 40, "2" * 40, "a" * 64
         identity = {"repo": "owner/project", "pr": 7, "base": base, "head": head,
-                    "policy": policy, "workflow": "auto-validate.yml"}
+                    "policy": policy, "risk": "high", "workflow": "auto-validate.yml"}
         encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
         self.env = {
             "GITHUB_REPOSITORY": "Owner/project", "GITHUB_REF": "refs/heads/trunk",
             "GITHUB_SHA": base, "DEFAULT_BRANCH": "trunk", "PR": "7",
             "BASE": base, "HEAD_SHA": head, "POLICY": policy,
             "REQUEST_ID": hashlib.sha256(encoded).hexdigest(),
-            "CHECKS": '["unit","browser/chromium"]',
+            "CHECKS": '["unit","browser/chromium"]', "RISK": "high",
             "GITHUB_RUN_ID": "54", "GITHUB_RUN_ATTEMPT": "2",
         }
         self.pr = {
@@ -45,7 +45,8 @@ class DispatchTest(unittest.TestCase):
         events = re.search(r"^on:\n((?:[ \t].*\n|\n)*)", text, re.M)[1]
         self.assertEqual(re.findall(r"^  (\w+):", events, re.M), ["workflow_dispatch"])
         self.assertEqual(set(re.findall(r"^      (\w+):", events, re.M)),
-                         {"pr", "head", "base", "policy", "request_id", "checks"})
+                         {"pr", "head", "base", "policy", "request_id", "checks", "risk"})
+        self.assertIn("RISK: ${{ inputs.risk }}", text)
         self.assertIn("run-name: Auto validation ${{ inputs.request_id }}", text)
         self.assertIn("name: auto-validation-${{ inputs.request_id }}-${{ github.run_attempt }}", text)
         self.assertNotIn(": write", text)
@@ -82,7 +83,7 @@ class DispatchTest(unittest.TestCase):
     def test_untrusted_inputs_never_reach_github(self):
         for key, value in [("GITHUB_REF", "refs/heads/issue/7"), ("GITHUB_SHA", "0" * 40),
                            ("PR", "../secrets"), ("HEAD_SHA", "a" * 39), ("BASE", "b" * 40),
-                           ("POLICY", "b" * 64), ("REQUEST_ID", "0" * 64),
+                           ("POLICY", "b" * 64), ("REQUEST_ID", "0" * 64), ("RISK", "routine"),
                            ("CHECKS", "{}"), ("CHECKS", "[]"), ("CHECKS", '["unit","unit"]')]:
             with self.subTest(key=key), patch.object(subprocess, "check_output") as lookup:
                 with self.assertRaises(ValueError):
@@ -109,7 +110,8 @@ class DispatchTest(unittest.TestCase):
                 self.assertIn("/trusted/bin/auto-validate", cmd)
                 self.assertIn("--only-actions", cmd)
                 for flag, key in [("--base", "BASE"), ("--expected-head", "HEAD_SHA"),
-                                  ("--expected-policy", "POLICY"), ("--checks", "CHECKS")]:
+                                  ("--expected-policy", "POLICY"), ("--checks", "CHECKS"),
+                                  ("--risk", "RISK")]:
                     self.assertEqual(cmd[cmd.index(flag) + 1], env[key])
                 options["stdout"].write(b'{"overall":"FAIL"}')
                 raise subprocess.CalledProcessError(1, cmd)

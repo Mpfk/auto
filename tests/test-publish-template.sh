@@ -106,6 +106,13 @@ for profile in agent on-demand github-native; do
   fi
 done
 
+# Run the same repository-aware detection used in a user's fresh checkout.
+if (cd "$SNAP" && [[ "$(git rev-parse --show-toplevel 2>/dev/null)" == "$(pwd -P)" ]]); then
+  pass "detection uses the exported repository"
+else
+  fail "test detection has no isolated consumer checkout"
+fi
+
 # A brand new project needs setup. A project with its own tests must run them.
 if (cd "$SNAP" && unset TEST_CMD && REPO_ROOT="$PWD" &&
     source workflow.conf && source .githooks/lib/detect.sh &&
