@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 from urllib.parse import unquote, urlsplit
 
 from .policy import DEFAULT_SOURCES, DEFAULT_TESTS, digest, in_roots, matches, require, settings
@@ -124,10 +125,19 @@ class Checkout:
         return git("cat-file", "blob", self.base + ":" + path)
 
     def execute(self, command):
-        result = subprocess.run(command, cwd=self.repo, env=self.env, text=True,
-                                errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, timeout=1800)
-        return result.returncode, result.stdout
+        # A reset alone cannot undo repository settings, hook changes or
+        # tool caches. Keep commands and each red/green replay disposable.
+        with tempfile.TemporaryDirectory(dir=self.tmp) as scratch:
+            env = dict(self.env, HOME=scratch, TMPDIR=scratch)
+            work = Path(scratch) / "work"
+            git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--local",
+                str(self.repo), str(work), env=env)
+            git("remote", "remove", "origin", cwd=work, env=env)
+            git("checkout", "--quiet", "--detach", self.git("rev-parse", "HEAD"), cwd=work, env=env)
+            result = subprocess.run(command, cwd=work, env=env, text=True,
+                                    errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, timeout=1800)
+            return result.returncode, result.stdout
 
     def preflight(self, errors):
         for path in self.paths:

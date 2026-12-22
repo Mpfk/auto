@@ -154,12 +154,12 @@ class Validation:
             self.result["availability"][name] = f"Missing runtime {', '.join(missing)} on {self.args.runner}"
             return
         started, start = now(), time.monotonic()
+        self.repo.checkout(self.repo.integration)
         if name.partition("@")[0] == DOCS:
             code, output = self.repo.docs()
             if code:
                 self.result["errors"].append(output)
         else:
-            self.repo.checkout(self.repo.integration)
             code, output = self.repo.execute(["bash", "-eo", "pipefail", "-c", check["command"]])
         if code == 0 and (re.search(r"(?im)^\s*(?:0 passing|# tests 0|[1-9][0-9]* skipped|0 tests? (?:executed|ran)|no tests? (?:ran|found))", output)
                           or ("pass_pattern" in check and not re.search(check["pass_pattern"], output))):
