@@ -1,0 +1,99 @@
+name: Auto validation
+run-name: Auto validation ${{ inputs.request_id }}
+
+# Dispatch from the default branch only. Never run privileged code from the PR.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        type: string
+        required: true
+      head:
+        description: Expected PR head commit
+        type: string
+        required: true
+      base:
+        description: Expected target commit
+        type: string
+        required: true
+      policy:
+        description: Trusted policy digest
+        type: string
+        required: true
+      risk:
+        description: Effective risk floor for this revision
+        type: choice
+        options: [docs, routine, high]
+        required: true
+      request_id:
+        description: Auto request digest
+        type: string
+        required: true
+      checks:
+        description: JSON list of missing check IDs
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: auto-validate-${{ inputs.request_id }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: validate
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      PR: ${{ inputs.pr }}
+      HEAD_SHA: ${{ inputs.head }}
+      BASE: ${{ inputs.base }}
+      POLICY: ${{ inputs.policy }}
+      RISK: ${{ inputs.risk }}
+      REQUEST_ID: ${{ inputs.request_id }}
+      CHECKS: ${{ inputs.checks }}
+    steps:
+      - name: Load trusted dispatcher and verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Authenticate PR identity
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I trusted/.github/auto/dispatch.py verify
+
+      - name: Fetch the expected revision and history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.head }}
+          fetch-depth: 0
+          path: revision
+          persist-credentials: false
+
+      - name: Run selected checks in an isolated container
+        id: checks
+        run: python3 -I trusted/.github/auto/dispatch.py run
+
+      - name: Check for an intervening update
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I trusted/.github/auto/dispatch.py verify
+
+      - name: Preserve evidence including failed attempts
+        if: ${{ !cancelled() && (steps.checks.outcome == 'success' || steps.checks.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: auto-validation-${{ inputs.request_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence.json
+          if-no-files-found: error

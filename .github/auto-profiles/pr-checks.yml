@@ -1,0 +1,13 @@
+name: PR Checks
+# The GitHub-native profile opts into the compatible upstream checks.
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  checks:
+    uses: Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
