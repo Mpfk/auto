@@ -23,7 +23,8 @@ elif path.endswith("/pulls/11"):
 elif path.endswith("/branches/main"):
     data = {"commit": {"sha": base}}
 elif path.endswith("/auto-validate.yml"):
-    data = {"state": "active", "path": workflow, "id": 42}
+    state = "disabled_manually" if mode in ("disabled_manually", "disabled_failure") else "active"
+    data = {"state": state, "path": workflow, "id": 42}
 elif path.endswith("/comments"):
     file = root / "intent"
     if params:
@@ -37,12 +38,13 @@ elif path.endswith("/dispatches"):
     sys.exit(1)
 elif path.endswith("/runs"):
     runs = []
-    if mode in ("active", "success", "stale"):
+    if mode in ("active", "success", "stale", "disabled_failure"):
         request = json.loads((root / "submissions").read_text())["inputs"]["request_id"]
         runs = [{"id": 100, "event": "workflow_dispatch", "workflow_id": 42, "head_branch": "main",
                  "head_sha": base, "path": workflow, "repository": {"full_name": repo},
                  "run_attempt": 2, "display_title": "Auto validation " + request,
-                 "status": "in_progress" if mode == "active" else "completed", "conclusion": "success"}]
+                 "status": "in_progress" if mode == "active" else "completed",
+                 "conclusion": "failure" if mode == "disabled_failure" else "success"}]
     data = {"workflow_runs": runs}
 elif path.endswith("/jobs"):
     data = {"jobs": [{"name": "validate", "conclusion": "success", "run_attempt": 2}]}
