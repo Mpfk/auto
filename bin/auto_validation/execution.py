@@ -13,13 +13,15 @@ def no_execution(output):
     output = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", output)
     lines = [line.strip() for line in output.splitlines() if line.strip()]
 
-    # Node's TAP and spec reporters emit these counters on separate lines.
+    # Runner summaries can include timings, pending counts or diagnostic text.
+    # Anchor at the beginning of a line and require complete count/word tokens.
     for line in lines:
-        if re.fullmatch(r"(?:#|ℹ)\s+(?:tests|pass)\s+0", line):
+        if re.match(r"(?:#|ℹ)\s+(?:tests|pass)\s+0\b", line):
             return True
-        if re.fullmatch(r"0 passing(?: \([^)]*\))?", line, re.I):
+        if re.match(r"0 passing\b", line, re.I):
             return True
-        if re.fullmatch(r"0 tests? (?:executed|ran)|no tests? (?:ran|found)", line, re.I):
+        if re.match(r"(?:0 tests? (?:executed|ran)|no tests? (?:ran|found|collected))\b",
+                    line, re.I):
             return True
 
     # unittest reports the total before its final OK summary.
@@ -37,11 +39,12 @@ def no_execution(output):
     # pytest summarizes results together; a skip among passing tests is fine.
     for line in lines:
         summary = line.strip("= ")
-        if re.fullmatch(r"no tests ran(?: in .+)?", summary, re.I):
+        if re.match(r"no tests (?:ran|collected)\b", summary, re.I):
             return True
         if (re.search(r"\d+ (?:skipped|deselected)\b", summary)
                 and re.fullmatch(r"\d+ (?:skipped|deselected|warnings?)"
-                                 r"(?:, \d+ (?:skipped|deselected|warnings?))* in \S+s", summary)):
+                                 r"(?:, \d+ (?:skipped|deselected|warnings?))* in \S+s"
+                                 r"(?: \(\d+:\d{2}:\d{2}\))?", summary)):
             return True
 
     # A custom runner reporting only a skip count is also unambiguous.

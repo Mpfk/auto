@@ -45,7 +45,11 @@ The highest tier wins across both sides of renames. Unknown paths, workflow logi
 
 A successful exit does not establish coverage when a recognized runner summary
 reports zero tests or an entirely skipped suite. The verifier recognizes common
-Node (including TAP and spec reports), unittest, pytest and Go summaries.
+Node (including TAP and spec reports), Jest, Mocha, unittest, pytest and Go
+summaries. Zero-test summaries remain recognizable when followed by timing,
+pending counts or diagnostic text, such as Jest's successful exit message.
+Pytest summaries with no tests collected or only skips and deselections also
+leave coverage missing, including when pytest appends elapsed wall-clock time.
 Passing tests alongside skips and Go packages without tests are valid mixed
 results. Static checks and custom commands can succeed without test counts.
 For custom runners, the approved command must enforce useful execution itself
