@@ -73,6 +73,7 @@ class Validation:
         result.update(self.identity, issue=args.issue, required=sorted(self.checks), attempts=[], reused=[],
                       missing=sorted(self.checks), availability={}, coverage="incomplete")
         self.found = {}
+        self.waiting_for = {}
         self.pending = set()
         self.action = None
         self.has_run = False
@@ -102,39 +103,45 @@ class Validation:
                     if not (spec and provider in spec["providers"] and check.get("command") == spec["command"]
                             and check.get("inputs") == spec["inputs"]):
                         continue
+                    execution = (key, provider, attempt.get("id"))
+                    number = attempt.get("number")
+                    valid_id = type(execution[2]) in (str, int) and bool(execution[2])
                     if attempt.get("outcome") in ("running", "pending", "cancelled", "timeout"):
-                        self.pending.add(key)
+                        require(valid_id and type(number) is int and number > 0,
+                                f"Missing execution identity for pending {key}")
+                        # A final result can complete an in-flight attempt.
+                        # Cancellation and timeout require a later retry.
+                        minimum = number + int(attempt["outcome"] in ("cancelled", "timeout"))
+                        self.waiting_for[execution] = max(minimum, self.waiting_for.get(execution, 0))
                         continue
-                    if not completed(check, attempt):
+                    if not valid_id or type(number) is not int or not completed(check, attempt):
                         if attempt.get("outcome") == "FAIL" or check.get("result") == "FAIL":
                             self.result["errors"].append(f"Unresolved {key} failure. Reconcile with {provider}.")
                             self.result["overall"] = "FAIL"
                         continue
                     if check["result"] == "PASS" and not re.search(spec.get("environment", ""), attempt["environment"]):
                         continue
-                    previous = self.found.get((key, provider))
-                    if previous:
-                        # Higher attempts of a single execution supersede the old result.
-                        # Across executions prefer the latest observation. On a tie, fail closed.
-                        if previous["id"] == attempt["id"]:
-                            order = lambda a: (a["number"], a["outcome"] == "FAIL")
-                        else:
-                            order = lambda a: (datetime.datetime.fromisoformat(a["finished_at"]), a["outcome"] == "FAIL")
-                        if order(previous) >= order(attempt):
-                            continue
-                    self.found[(key, provider)] = attempt
+                    previous = self.found.get(execution)
+                    # Keep other executions independent. If two observations of
+                    # the same attempt disagree, a recorded failure wins.
+                    if not previous or (number, attempt["outcome"] == "FAIL") > (
+                            previous["number"], previous["outcome"] == "FAIL"):
+                        self.found[execution] = attempt
 
     def collect(self):
-        successful = set()
-        for (key, _), attempt in self.found.items():
+        self.pending = {execution[0] for execution, minimum in self.waiting_for.items()
+                        if self.found.get(execution, {}).get("number", 0) < minimum}
+        successful, failed = set(), set()
+        for (key, _, _), attempt in self.found.items():
             if attempt not in self.result["attempts"]:
                 self.result["attempts"].append(attempt)
             if attempt["outcome"] == "FAIL":
+                failed.add(key)
                 self.result["overall"] = "FAIL"
                 self.result["errors"].append(f"{key} failed on {attempt['provider']}. Diagnose before retry.")
             else:
                 successful.add(key)
-        self.result["missing"] = sorted(set(self.checks) - successful | self.pending)
+        self.result["missing"] = sorted(set(self.checks) - successful | self.pending | failed)
         return set(self.result["missing"]) - self.pending
 
     def run_one(self, name, check):
@@ -168,7 +175,7 @@ class Validation:
         attempt = dict(id=run_id, number=number, runner=provider, provider=provider, started_at=started,
                        environment=environment,
                        finished_at=now(), executed=[execution], skipped=[], outcome=outcome)
-        self.found[(name, provider)] = attempt
+        self.found[(name, provider, run_id)] = attempt
 
     def run(self):
         args, result = self.args, self.result

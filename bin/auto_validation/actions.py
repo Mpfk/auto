@@ -53,10 +53,12 @@ class Actions:
         self.branch = repo["default_branch"]
         pr = self.api(f"/pulls/{self.identity['pr']}")
         require(repo["full_name"].lower() == self.repo.lower() and pr["state"] == "open"
-                and pr["base"]["ref"] == self.branch and all(
-                    pr[ref]["repo"]["full_name"].lower() == self.repo.lower() and
-                    pr[ref]["sha"] == self.identity[ref] for ref in ("head", "base")),
-                "Actions requires a current same-repository PR targeting the trusted default branch")
+                and pr["base"]["repo"]["full_name"].lower() == self.repo.lower()
+                and all(pr[ref]["sha"] == self.identity[ref] for ref in ("head", "base")),
+                "Stale or closed PR. Recheck the repository, head and base.")
+        head_repo = (pr["head"]["repo"] or {}).get("full_name", "")
+        if head_repo.lower() != self.repo.lower() or pr["base"]["ref"] != self.branch:
+            raise Unavailable("Dispatch requires a same-repository PR targeting the default branch")
         workflow = self.api(self.workflow)
         self.workflow_id = workflow["id"]
         require(workflow["path"] == WORKFLOW_PATH, "Unexpected Actions workflow path")
