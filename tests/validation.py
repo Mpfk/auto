@@ -18,7 +18,7 @@ CHECKS = {
 }
 
 
-class Validation(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -87,6 +87,8 @@ print((path / "response").read_text())
         (self.root / "response").write_text(json.dumps({"schema": "auto.provider/v1", "reports": reports}))
         return ["--adapter", str(self.adapter)]
 
+
+class Validation(Fixture):
     def test_risk_is_highest_across_rename_and_unmapped_paths(self):
         self.setup(routine=["src/*"])
         self.change()
