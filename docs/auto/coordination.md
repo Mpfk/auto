@@ -97,7 +97,11 @@ trusted absolute `transport` may supply the same GitHub API as `auto-work`.
    `retry --issue 12 --evidence NEW_ID` permits one retry with fresh evidence.
    Preserve failure history. Do not loop or launch a second live writer.
 4. Independently review each PR. Merge ready PRs one at a time per target and
-   refresh the base for all others. Confirm each issue and cleanup with
+   refresh the base for all others. A lagging PR snapshot can be reconciled
+   against the corroborated live target by the single-issue lifecycle.
+   Repeat integration validation before submitting the next child. A
+   protected branch update requires fresh head review and validation.
+   Confirm each issue and cleanup with
    `auto-work status`. Resume pending cleanup with `auto-work finish`.
 5. Run `close` in a clean checkout of the latest target. This checks the full
    parent checklist, reruns the authorized combined acceptance command, checks

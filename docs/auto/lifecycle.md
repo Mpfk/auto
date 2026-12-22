@@ -134,6 +134,17 @@ verified merge, closed issue and completed cleanup finish the child.
    `squash`. Set `method` to `merge` or `rebase` when required. Honor any
    merge queue and wait for confirmation. Only one coordinator submits
    merges for a target at a time. Refresh remaining children after each merge.
+   If a PR still reports an older base snapshot, Auto pins the authenticated
+   target branch SHA, checks it against GraphQL's live base ref and verifies
+   the snapshot is its ancestor using a comparison of exact revisions.
+   Auto fetches the pinned target and repeats integration validation against
+   it. A changed or divergent ref, incomplete host evidence or failed
+   validation stops submission. Required Actions validation that cannot
+   authorize the live revision must wait for the host snapshot to catch up.
+   If GitHub reports `BEHIND`, run the reported
+   `gh pr update-branch <PR> --repo <repo>` command with authorization,
+   check out the new head and repeat validation and independent review.
+   Auto preserves branch protection and queue requirements.
 6. **Complete.** Verify the merged PR and resulting commit on the intended
    target, including squash and rebase outcomes. Match the coordinator's
    original task record before closing the resolved issue or deleting
