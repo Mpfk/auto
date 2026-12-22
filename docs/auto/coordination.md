@@ -85,7 +85,12 @@ trusted absolute `transport` may supply the same GitHub API as `auto-work`.
    Pass only the relevant scope and limits to the worker. The worker has no
    permission to delegate. Use a dedicated coordinator login and one active
    coordinator per request. Comments are recoverable assignment receipts,
-   never atomic locks or evidence for the merge gate.
+   never atomic locks or evidence for the merge gate. Immediately before
+   writing any assignment event, the authenticated hold snapshot includes the
+   parent, selected child and its linked PR when known from current status.
+   The selected child's custom holds apply to all three records. A closed or
+   cancelled child, closed PR, or closed or reopened parent stops the event.
+   Holds on other children leave independent assignments eligible.
 3. After a lost response, inspect the host and GitHub before restarting.
    A claim reserves paths even if launch is uncertain. Use `failed --issue 12
    --evidence ID` for a confirmed failure. After reconciling the prior worker,
@@ -115,9 +120,19 @@ Search existing tickets by symptom and component. Run `repair` to reconcile
 matches and reciprocal links. Authorize creation with `grant.file_findings`.
 A separate `finding.tracker` must match `grant.tracker`. Reuse the linked
 ticket across retries. Holds on the originating issue, its parent or the
-target ticket stop filing or linking findings as applicable. Repair rereads
-hold state before creating a ticket or writing reciprocal links. Resume after
-the hold is removed. Findings from completed issues remain supported.
+target ticket stop filing or linking findings as applicable. Immediately before
+creation, repair reads the originating issue and parent together through an
+authenticated hold snapshot. Before either reciprocal comment, it includes the
+existing target ticket in that same snapshot when all records share a
+repository. For a separate authorized tracker, repair reads both repositories
+through the configured authenticated transport, checking the destination
+repository last before each reciprocal comment. Creation checks the originating
+repository immediately before filing in the tracker. Cancelled issues block
+repair. Findings from completed issues remain supported. Resume after the hold
+is removed. A consolidated query reduces the window between record reads and
+the write, and GitHub offers no atomic hold-check-and-write operation. Separate
+repositories require separate reads, so a hold arriving in the earlier
+repository after its snapshot can still race the write.
 Verify the ticket's resolution separately. A ticket never
 clears a blocker. Queue a repair outside the current scope. For an authorized
 repair, add one child scope with a fresh agent session, reproduction, allowed

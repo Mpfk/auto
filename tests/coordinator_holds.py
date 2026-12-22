@@ -23,6 +23,7 @@ class Host:
         self.writes = []
         self.reads = {}
         self.snapshots = []
+        self.timeline = []
         self.on_read = lambda path, count: None
         self.repo = 'demo/project'
         self.ticket = None
@@ -41,6 +42,7 @@ class Host:
 
     def write(self, method, path, data):
         self.writes.append((method, path, data))
+        self.timeline.append(('write', path))
         if path == 'issues':
             self.ticket = True
             self.records['issues/12'].update(data)
@@ -55,7 +57,8 @@ class SnapshotHost(Host):
     check_hold_snapshot = auto_host.GitHub.check_hold_snapshot
 
     def graph(self, query, **variables):
-        assert variables == dict(owner='demo', name='project')
+        owner, name = self.repo.split('/')
+        assert variables == dict(owner=owner, name=name)
         aliases = {}
         for alias, kind, number in re.findall(r'(\w+): (issue|pullRequest)\(number:(\d+)\)', query):
             path = ('issues/' if kind == 'issue' else 'pulls/') + number
@@ -67,6 +70,7 @@ class SnapshotHost(Host):
                                   labels=dict(nodes=labels, totalCount=len(labels),
                                               pageInfo=dict(hasNextPage=False)))
         self.snapshots.append(set(aliases))
+        self.timeline.append(('snapshot', set(aliases)))
         return dict(repository=dict(nameWithOwner=self.repo, **aliases))
 
 
@@ -162,7 +166,38 @@ class CoordinatorHolds(unittest.TestCase):
                 self.assertEqual([w[1] for w in host.writes], [] if held else
                                  ['issues/12/comments', 'issues/7/comments'])
                 if not held:
-                    self.assertGreaterEqual(host.snapshots.count({'issue4', 'issue7', 'issue12'}), 2)
+                    for index, (action, path) in enumerate(host.timeline):
+                        if action == 'write':
+                            self.assertEqual(host.timeline[index - 1],
+                                             ('snapshot', {'issue4', 'issue7', 'issue12'}))
+
+    def test_cross_repository_links(self):
+        source, target = SnapshotHost(), SnapshotHost()
+        target.repo = 'demo/tracker'
+        target.timeline = source.timeline
+        target.ticket = True
+        target.records['issues/12']['title'] = 'csv drops rows'
+        req = dict(self.req, issue=7, grant=dict(self.req['grant'], tracker=target.repo),
+                   finding=dict(component='csv', symptom='drops rows', reproduction='export',
+                                criteria='rows preserved', sensitive=False, tracker=target.repo))
+        with patch.object(auto_host, 'GitHub', return_value=target) as constructor:
+            API['repair'](source, req, 'sam', '/trusted/transport')
+            constructor.assert_called_once_with(target.repo, transport='/trusted/transport')
+        self.assertEqual(source.timeline[-6:], [
+            ('snapshot', {'issue4', 'issue7'}), ('snapshot', {'issue12'}),
+            ('write', 'issues/12/comments'), ('snapshot', {'issue12'}),
+            ('snapshot', {'issue4', 'issue7'}), ('write', 'issues/7/comments')])
+
+    def test_assignment_state_changes(self):
+        for path, state, reason in [('issues/7', 'closed', 'completed'),
+                                    ('issues/7', 'closed', 'not_planned'),
+                                    ('pulls/8', 'merged', None)]:
+            with self.subTest(path=path, state=state, reason=reason):
+                host = SnapshotHost()
+                host.records[path].update(state=state, state_reason=reason)
+                self.assertTrue(self.blocked(lambda: self.claim(host)))
+                self.assertFalse(host.writes)
+                self.claim(host, 9)
 
 
 if __name__ == '__main__':

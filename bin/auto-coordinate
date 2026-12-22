@@ -139,6 +139,25 @@ def note(gh, issue, body, actor, before_write=lambda: None):
         require(lookup(), "comment not confirmed, reread before retrying")
 
 
+def hold_snapshot(host, issues, prs=None):
+    """Use the authenticated consolidated read, with a sequential fixture fallback."""
+    prs = prs or {}
+    if hasattr(host, "check_hold_snapshot"):
+        return host.check_hold_snapshot(issues, prs)
+    snapshot = {}
+    for prefix, endpoint, records in (("issue", "issues", issues), ("pr", "pulls", prs)):
+        for number, custom in records.items():
+            item = host.get(f"{endpoint}/{number}")
+            require(item.get("number", number) == number and isinstance(item.get("labels"), list),
+                    "missing or mismatched hold record")
+            require(not holds(item, custom) and item.get("state_reason") != "not_planned",
+                    "explicit hold or cancellation")
+            require(prefix != "issue" or "pull_request" not in item, "expected issue")
+            snapshot[f"{prefix}{number}"] = dict(
+                state=item["state"].upper(), stateReason=(item.get("state_reason") or "").upper())
+    return snapshot
+
+
 def repair(gh, req, actor, transport):
     from auto_host import GitHub
     finding = req["finding"]
@@ -147,7 +166,7 @@ def repair(gh, req, actor, transport):
     tracker = finding.get("tracker", req["repo"])
     require(REPO.fullmatch(tracker) and tracker in (req["repo"], req["grant"].get("tracker")),
             "tracker outside request")
-    target = gh if tracker == req["repo"] else GitHub(tracker, transport=transport)
+    target = gh if tracker.casefold() == req["repo"].casefold() else GitHub(tracker, transport=transport)
     source = req.get("issue") or req.get("parent")
     require(type(source) is int and source > 0, "missing originating issue")
     origins = {source}
@@ -158,11 +177,16 @@ def repair(gh, req, actor, transport):
     def check_hold(host, number):
         issue = host.get(f"issues/{number}")
         require(isinstance(issue.get("labels"), list), "missing labels; verify hold state")
-        require(not holds(issue, req.get("hold_labels", [])), f"issue #{number} is held")
+        require(not holds(issue, req.get("hold_labels", []))
+                and issue.get("state_reason") != "not_planned", f"issue #{number} is held or cancelled")
 
     def check_origins():
         for number in sorted(origins):
             check_hold(gh, number)
+
+    custom = req.get("hold_labels", [])
+    # Recheck the source before the parent in sequential fixtures.
+    origin_records = {number: custom for number in (source, *sorted(origins - {source}))}
 
     marker = f"<!-- auto.finding/v1 {key} -->"
     title = f"fix({component}): {symptom}"
@@ -186,19 +210,28 @@ def repair(gh, req, actor, transport):
     if ticket is None:
         require(req["grant"].get("file_findings") is True, "queue finding for the authorized tracker")
         check_origins()
+        hold_snapshot(gh, origin_records)
         target.write("POST", "issues", dict(title=title, body=body))
         ticket = search()
         require(ticket, "ticket write unconfirmed, reconcile before retry")
     number = ticket["number"]
-    require(tracker != req["repo"] or number != source, "same issue, repair in scope")
-    def check_links():
+    require(target is not gh or number != source, "same issue, repair in scope")
+    def check_links(destination):
         check_hold(target, number)
         check_origins()
+        if target is gh:
+            hold_snapshot(gh, {**origin_records, number: custom})
+        elif destination is target:
+            hold_snapshot(gh, origin_records)
+            hold_snapshot(target, {number: custom})
+        else:
+            hold_snapshot(target, {number: custom})
+            hold_snapshot(gh, origin_records)
 
-    check_links()
+    check_links(gh)
     if origin not in (ticket.get("body") or ""):
-        note(target, number, f"Related to {origin}", actor, check_links)
-    note(gh, source, f"Related finding {tracker}#{number} {marker}", actor, check_links)
+        note(target, number, f"Related to {origin}", actor, lambda: check_links(target))
+    note(gh, source, f"Related finding {tracker}#{number} {marker}", actor, lambda: check_links(gh))
     return dict(ticket=f"{tracker}#{number}", state=ticket["state"], assigned=False,
                 next="verify existing result" if ticket["state"] == "closed" else "schedule if authorized")
 
@@ -382,10 +415,22 @@ def coordinate(req, args):
         fresh, current = inspect_children(req)
         require(fresh == jobs and not any(current[args.issue].get(k)
                 for k in ("merged", "closed", "blocked")), "child unavailable")
+        custom = req.get("hold_labels", []) + jobs[args.issue].get("hold_labels", [])
         parent = gh.get(f"issues/{n}")
         require(parent["state"] == "open"
-                and not holds(parent, jobs[args.issue].get("hold_labels", []))
+                and not holds(parent, custom)
                 and parent.get("state_reason") != "reopened", "parent closed, reopened or held")
+        pr = current[args.issue].get("pr")
+        previous_pr = states[args.issue].get("pr")
+        require(previous_pr is None or previous_pr == pr, "linked PR changed")
+        snapshot = hold_snapshot(gh, {n: custom, args.issue: custom},
+                                 {pr: custom} if pr is not None else {})
+        require(snapshot[f"issue{n}"]["state"] == "OPEN"
+                and snapshot[f"issue{n}"]["stateReason"] != "REOPENED",
+                "parent closed or reopened")
+        require(snapshot[f"issue{args.issue}"]["state"] == "OPEN"
+                and (pr is None or snapshot[f"pr{pr}"]["state"] == "OPEN"),
+                "child or linked PR unavailable")
     return assign(gh, req, actor, events, result, args, jobs, confirm_assignment)
 
 
