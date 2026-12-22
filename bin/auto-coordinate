@@ -292,6 +292,28 @@ def close_parent(req, gh, actor, parent, jobs):
                 and not git("status", "--porcelain"), "use a clean checkout of the current target")
         listed = set(map(int, re.findall(r"(?m)^\s*[-*] \[[xX ]\] #(\d+)\b", fresh.get("body") or "")))
         require(listed == jobs.keys(), "parent checklist and trusted children disagree")
+    def confirm_children():
+        confirm()
+        fresh, states = inspect_children(req)
+        require(fresh == jobs and schedule(list(fresh.values()), states, {})["complete"],
+                "child state changed during acceptance")
+        if hasattr(gh, "check_hold_snapshot"):
+            issues = {i: child.get("hold_labels", []) for i, child in jobs.items()}
+            issues[number] = custom_holds
+            prs = {}
+            for i, state in states.items():
+                pr = state.get("pr")
+                require(type(pr) is int and pr > 0 and pr not in prs,
+                        "missing or ambiguous completed child PR")
+                prs[pr] = issues[i]
+            snapshot = gh.check_hold_snapshot(issues, prs)
+            parent_item = snapshot[f"issue{number}"]
+            require(parent_item["state"] == "OPEN" and parent_item["stateReason"] != "REOPENED",
+                    "parent closed or reopened")
+            require(all(snapshot[f"issue{i}"]["state"] == "CLOSED" for i in jobs)
+                    and all(snapshot[f"pr{pr}"]["state"] == "MERGED" for pr in prs),
+                    "child state changed during acceptance")
+
     def finish_labels():
         from auto_work import STATES
         def managed():
@@ -317,13 +339,10 @@ def close_parent(req, gh, actor, parent, jobs):
     run = subprocess.run(command, stdout=sys.stderr, stdin=subprocess.DEVNULL,
                          timeout=req.get("timeout", 900), env=test_env)
     require(run.returncode == 0, "combined acceptance failed, keep parent open and repair")
-    fresh, states = inspect_children(req)
-    require(fresh == jobs and schedule(list(fresh.values()), states, {})["complete"],
-            "child state changed during acceptance")
-    confirm()
+    confirm_children()
     note(gh, number, f"Combined acceptance passed at {revision} for " +
-         ", ".join(f"#{i}" for i in jobs) + ". Child merges and cleanup verified.", actor, confirm)
-    confirm()
+         ", ".join(f"#{i}" for i in jobs) + ". Child merges and cleanup verified.", actor, confirm_children)
+    confirm_children()
     gh.write("PATCH", endpoint, dict(state="closed", state_reason="completed"))
     finish_labels()
     return dict(closed=True, parent=number, commit=revision)

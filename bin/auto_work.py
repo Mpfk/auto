@@ -259,27 +259,56 @@ class Work:
             require(parent['number'] == number and parent['state'] == 'open',
                     'parent closed or changed. Preserve the child for reconciliation')
 
-    def before_write(self):
+    def before_write(self, require_closed=False):
         number = self.scope.get('issue')
+        pr = None
         if number is not None:
             issue = self.host.get(f'issues/{number}')
             self.check_issue(issue)
             require(issue['number'] == number, 'issue identity mismatch')
+            if require_closed:
+                require(issue['state'] == 'closed', 'issue reopened during cleanup')
             pr = self.find_pr(number, self.branch)
             if self.result['pr'] is not None:
                 require(pr and pr['number'] == self.result['pr'], 'linked PR changed')
             if pr:
                 self.check_holds(pr)
         self.check_parent()
+        parent = self.scope.get('parent')
+        custom = self.scope.get('hold_labels', [])
+        issues = {n: custom for n in (parent, number) if n is not None}
+        prs = {pr['number']: custom} if pr else {}
+        if hasattr(self.host, 'check_hold_snapshot'):
+            snapshot = self.host.check_hold_snapshot(issues, prs)
+            if parent is not None:
+                require(snapshot[f'issue{parent}']['state'] == 'OPEN', 'parent closed or changed')
+            if require_closed:
+                require(snapshot[f'issue{number}']['state'] == 'CLOSED', 'issue reopened during cleanup')
+        else:
+            # In-memory hosts lack the consolidated query. Recheck after the parent read.
+            for n in issues:
+                fresh = self.host.get(f'issues/{n}')
+                self.check_issue(fresh)
+                require(fresh['number'] == n, 'issue identity mismatch')
+                if n == parent:
+                    require(fresh['state'] == 'open', 'parent closed or changed')
+                if n == number and require_closed:
+                    require(fresh['state'] == 'closed', 'issue reopened during cleanup')
+            for n in prs:
+                fresh = self.host.get(f'pulls/{n}')
+                require(fresh['number'] == n, 'linked PR changed')
+                self.check_holds(fresh)
 
     def write(self, method, path, data=None):
         self.before_write()
         return self.host.write(method, path, data)
 
     def set_draft(self, pr, draft):
-        self.before_write()
         fresh = self.host.get(f"pulls/{pr['number']}")
+        require(fresh['number'] == pr['number'] and fresh['node_id'] == pr['node_id'],
+                'linked PR changed')
         self.check_holds(fresh)
+        self.before_write()
         update_draft(self.host, fresh, draft)
 
     def check_holds(self, item):
@@ -547,10 +576,7 @@ class Work:
             return
         try:
             def authorized():
-                self.before_write()
-                fresh = self.host.get(f'issues/{number}')
-                self.check_issue(fresh)
-                require(fresh['state'] == 'closed', 'issue reopened during cleanup')
+                self.before_write(require_closed=True)
             authorized()
             resources = cleanup(self.host, s, pr, authorized)
         except Block as e:

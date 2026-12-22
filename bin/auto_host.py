@@ -105,5 +105,53 @@ class GitHub:
 
     def graph(self, query, **variables):
         result = self._api('POST', '/graphql', {'query': query, 'variables': variables})
-        require(result.get('data') and not result.get('errors'), 'GitHub GraphQL operation incomplete')
+        require(isinstance(result, dict) and isinstance(result.get('data'), dict)
+                and result['data'] and not result.get('errors'), 'GitHub GraphQL operation incomplete')
         return result['data']
+
+    def check_hold_snapshot(self, issues, prs):
+        """Read all relevant labels together through the authenticated transport."""
+        fields = []
+        expected = {}
+        for kind, prefix, items in (('Issue', 'issue', issues), ('PullRequest', 'pr', prs)):
+            for number, custom in items.items():
+                require(type(number) is int and number > 0, 'invalid snapshot issue or PR number')
+                alias = prefix + str(number)
+                endpoint = 'issue' if kind == 'Issue' else 'pullRequest'
+                reason = 'stateReason' if kind == 'Issue' else ''
+                fields.append(f'{alias}: {endpoint}(number:{number}) {{'
+                              f' __typename number state {reason}'
+                              ' labels(first:100) { totalCount nodes { name } pageInfo { hasNextPage } } }')
+                expected[alias] = (kind, number, custom)
+        if not expected:
+            return {}
+        owner, name = self.repo.split('/')
+        result = self.graph('query($owner:String!, $name:String!) {'
+                            ' repository(owner:$owner, name:$name) { nameWithOwner ' +
+                            ' '.join(fields) + ' } }', owner=owner, name=name)
+        repo = result.get('repository')
+        require(isinstance(repo, dict) and isinstance(repo.get('nameWithOwner'), str)
+                and repo['nameWithOwner'].casefold() == self.repo.casefold(),
+                'hold snapshot repository identity mismatch')
+        for alias, (kind, number, custom) in expected.items():
+            node = repo.get(alias)
+            require(isinstance(node, dict) and node.get('__typename') == kind
+                    and type(node.get('number')) is int and node['number'] == number,
+                    'hold snapshot item identity mismatch')
+            valid_states = ('OPEN', 'CLOSED') if kind == 'Issue' else ('OPEN', 'CLOSED', 'MERGED')
+            require(node.get('state') in valid_states and
+                    (kind != 'Issue' or ('stateReason' in node and
+                     node['stateReason'] in (None, 'COMPLETED', 'NOT_PLANNED', 'REOPENED'))),
+                    'hold snapshot state incomplete')
+            require(kind != 'Issue' or node['stateReason'] != 'NOT_PLANNED',
+                    'explicit hold or cancellation')
+            labels = node.get('labels')
+            require(isinstance(labels, dict) and isinstance(labels.get('nodes'), list)
+                    and isinstance(labels.get('pageInfo'), dict)
+                    and labels['pageInfo'].get('hasNextPage') is False
+                    and type(labels.get('totalCount')) is int
+                    and labels['totalCount'] == len(labels['nodes'])
+                    and all(isinstance(label, dict) and isinstance(label.get('name'), str)
+                            for label in labels['nodes']), 'hold snapshot labels incomplete')
+            require(not holds({'labels': labels['nodes']}, custom), 'explicit hold or cancellation')
+        return {alias: repo[alias] for alias in expected}

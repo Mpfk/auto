@@ -70,7 +70,11 @@ trusted absolute `transport` may supply the same GitHub API as `auto-work`.
    `status/cancelled`. Trusted child scopes can add hold labels.
    A held parent, issue or PR stops affected lifecycle mutations. The
    coordinator and lifecycle reread the relevant records before writes,
-   including merge and cleanup. Remove the hold explicitly before resuming.
+   including merge and cleanup. Lifecycle writes finish with a single read-only
+   GitHub GraphQL query for the issue, linked PR and parent, using the configured
+   authenticated transport. Missing records, identity mismatches or incomplete
+   label lists block the write. The final read reduces the race window but
+   provides no server-side lock. Remove the hold explicitly before resuming.
    The portable pre-push issue status hook also recognizes the built-in holds.
 2. Serialize coordinator calls, including concurrent defect reports. For each
    selected child run `claim --issue 12`. Launch one isolated host worker.
@@ -89,7 +93,10 @@ trusted absolute `transport` may supply the same GitHub API as `auto-work`.
    `auto-work status`. Resume pending cleanup with `auto-work finish`.
 5. Run `close` in a clean checkout of the latest target. This checks the full
    parent checklist, reruns the authorized combined acceptance command, checks
-   child outcomes again and verifies closure. Use a meaningful acceptance suite
+   child outcomes again and verifies closure. Immediately before recording
+   acceptance and again before closing, recheck every child's eligibility and
+   read the parent, child issues and linked PR holds together. A hold on a
+   completed child also prevents acceptance or closure. Use a meaningful acceptance suite
    in an isolated host with no release credentials. A failure leaves the parent
    open. Record the reproduction, repair it and repeat combined verification.
 
