@@ -31,9 +31,10 @@ bin/publish-template --profile github-native --out "$preview/native"
 
 Every profile retains the README, shared playbooks, hooks and runtime. The
 framework's tests, personal reviewer assignments and release tools stay out of
-new projects. Configure your own reviewers and set `TEST_CMD` in `workflow.conf`
-if detection cannot identify one unambiguous suite. Confirm the suite runs
-before relying on the first PR. A project without applicable tests needs setup.
+new projects. Configure your own reviewers. Every new snapshot selects
+`tests/run.sh` in the base configuration. Add that file with your real tests in
+the first project PR. Missing, empty and failing suites block delivery in
+every profile. See the [first project PR guide](https://github.com/Mpfk/auto/blob/main/docs/auto/auto-template-repo.md#the-first-project-pr).
 
 ## On-demand validation
 

@@ -66,9 +66,11 @@ ends with the requested work and creates no issues.
    and [process](docs/auto/playbooks/auto.md). Use Git, Python 3, Bash and
    authenticated [GitHub access](docs/auto/github-access.md). Run `bin/setup-hooks`
    after cloning and in each worktree.
-2. Set `TEST_CMD` in `workflow.conf` or verify detection. Define the actual checks
-   and platforms your project needs. Configure requester identity, permitted work
-   and merge delegation in trusted host policy. Keep personal grants outside Git.
+2. In a [new template](docs/auto/profiles.md), add `tests/run.sh`
+   with your real suite in the first PR. In an existing project, check `TEST_CMD`
+   or verify detection. Define the checks and platforms your project needs.
+   Configure requester identity, permitted work and merge delegation in trusted
+   host policy. Keep personal grants outside Git.
 3. Ask your agent to “Fix CSV export for quoted fields” or “Resume issue 42.”
    It should find the issue, record the plan and work through the gates.
    [Run the commands directly](docs/auto/agent-flow.md) in any coding tool.

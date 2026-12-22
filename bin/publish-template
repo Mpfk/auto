@@ -88,7 +88,13 @@ build_snapshot() {
   # Keep the source configuration format and defaults, never the framework's
   # own test suite. Never source a snapshot's configuration in the publisher.
   awk -v dispatch="$dispatch" '
-    /^TEST_CMD=/ { print "TEST_CMD=\"\""; tests=1; next }
+    /^TEST_CMD=/ {
+      # The approved base must name a suite before the first project PR.
+      print "# Supply tests/run.sh in your first PR. See docs/auto/auto-template-repo.md."
+      print "TEST_CMD=\"test -s tests/run.sh && bash -eo pipefail tests/run.sh\""
+      tests=1
+      next
+    }
     /^ACTIONS_DISPATCH=/ { next }
     { print }
     END {
