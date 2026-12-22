@@ -6,7 +6,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-import zipfile
 
 BIN = Path(__file__).resolve().parent.parent / "bin"
 HOOKS = BIN.parent / ".githooks"
@@ -144,7 +143,7 @@ class Validation(Fixture):
         self.assertEqual(self.git("merge-tree", "--write-tree", "main", "HEAD"), result["tested_tree"])
 
     def test_pinned_and_hybrid_require_every_assignment(self):
-        for mode in ("local", "workspace", "github-actions", "hybrid"):
+        for mode in ("local", "workspace", "hybrid"):
             with self.subTest(mode=mode):
                 kw = {"hybrid": {name: ["local", "workspace"] for name in CHECKS}} if mode == "hybrid" else {}
                 self.setup(mode, **kw)
@@ -196,53 +195,16 @@ class Validation(Fixture):
         self.adapter.write_text("#!/bin/sh\nexit 1\n")
         self.assertIn("adapter", str(self.validate(*self.history(), ok=False)["errors"]).lower())
 
-    def test_failed_or_skipped_never_dispatches(self):
-        self.setup(config="ACTIONS_DISPATCH=last-resort\n")
+    def test_failed_and_empty_checks_block(self):
+        self.setup()
         self.write("tests/unit.sh", "exit 1\n")
         self.write("tests/browser.sh", "echo '0 tests executed'\n")
         self.change()
         report = self.validate(ok=False)
         self.assertEqual("FAIL", report["overall"])
         self.assertIn("browser/chromium", str(report["missing"]))
-        self.assertNotIn("dispatched", str(report))
 
-    def test_dispatch_once_join_lost_response_and_verify_artifact(self):
-        fake = self.root / "gh"
-        fake.write_bytes((BIN.parent / "tests/fake-gh").read_bytes())
-        fake.chmod(0o755)
-        self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
-        self.write(".github/workflows/auto-validate.yml", "on: workflow_dispatch")
-        self.setup(checks={"unit": CHECKS["unit"], "static": dict(CHECKS["static"], providers=["github-actions"])},
-                   config="ACTIONS_DISPATCH=last-resort\n")
-        self.change()
-        (self.root / "head").write_text(self.git("rev-parse", "HEAD"))
-        (self.root / "base").write_text(self.git("rev-parse", "main"))
-        mode = self.root / "mode"
-        sent = self.root / "submissions"
-        mode.write_text("disabled")
-        self.validate(ok=False)
-        self.assertFalse(sent.exists())
-        mode.write_text("lost")
-        self.validate(ok=False)
-        self.assertTrue((self.root / "intent").exists())
-        self.validate(ok=False)
-        mode.write_text("active")
-        self.validate(ok=False)
-        self.assertEqual(1, len(sent.read_text().splitlines()))
-        inputs = json.loads(sent.read_text())["inputs"]
-        self.assertEqual(["static"], json.loads(inputs["checks"]))
-        self.env.update(GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="2", GITHUB_ACTIONS="true")
-        hosted = self.validate("--runner", "github-actions", "--only-actions",
-                               "--expected-policy", inputs["policy"], "--checks", inputs["checks"])
-        mode.write_text("success")
-        for stale in (True, False):
-            with zipfile.ZipFile(self.root / "evidence.zip", "w") as archive:
-                data = dict(hosted, tested_tree="wrong") if stale else hosted
-                archive.writestr("evidence.json", json.dumps(data))
-            self.validate(ok=not stale)
-        self.assertEqual(1, len(sent.read_text().splitlines()))
-
-    def test_disabled_actions_and_missing_tool_block(self):
+    def test_missing_tool_blocks(self):
         self.setup(checks={"unit": dict(CHECKS["unit"], requires=["unavailable-tool-160"])})
         self.change()
         report = self.validate(ok=False)

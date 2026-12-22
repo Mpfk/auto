@@ -61,45 +61,36 @@ else
   pass "unknown profiles are rejected before building"
 fi
 
-for profile in agent on-demand github-native; do
+for profile in agent github-native; do
   dest="$OUT/$profile"
   if ! build --profile "$profile" --out "$dest" >/dev/null 2>"$OUT/err"; then
     fail "$profile build failed: $(cat "$OUT/err")"
     continue
   fi
   expected=""
-  dispatch=disabled
-  case "$profile" in
-    on-demand)
-      expected="auto-validate.yml"
-      dispatch=last-resort
-      if python3 -B "$ROOT/tests/test-dispatch.py" "$dest"; then
-        pass "dispatch validates the PR and isolates the trusted runner"
-      else
-        fail "dispatch verification failed"
-      fi
-      ;;
-    github-native)
-      expected=$'copilot-setup-steps.yml\npr-checks.yml'
-      if grep -qF 'uses: Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1' "$dest/.github/workflows/pr-checks.yml" &&
-         ! grep -Eq 'workflow_run|pull_request_target|issue_comment|issues: write|contents: write' "$dest/.github/workflows/"*.yml; then
-        pass "GitHub-native PR checks use the read-only upstream @v1 caller"
-      else
-        fail "GitHub-native checks must use the upstream @v1 caller without hosted mutations"
-      fi
-      ;;
-  esac
+  if [[ "$profile" == github-native ]]; then
+    expected=$'copilot-setup-steps.yml\npr-checks.yml'
+    if grep -qF 'uses: Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1' "$dest/.github/workflows/pr-checks.yml" &&
+       ! grep -Eq 'workflow_run|pull_request_target|issue_comment|issues: write|contents: write' "$dest/.github/workflows/"*.yml; then
+      pass "GitHub-native PR checks use the read-only upstream @v1 caller"
+    else
+      fail "GitHub-native checks must use the upstream @v1 caller without hosted mutations"
+    fi
+  fi
   if [[ "$(workflows "$dest")" == "$expected" ]]; then
     pass "$profile has exactly its allowed workflows"
   else
     fail "$profile workflow inventory: $(workflows "$dest")"
   fi
   if grep -qxF 'TEST_CMD="test -s tests/run.sh && bash -eo pipefail tests/run.sh"' "$dest/workflow.conf" &&
-     grep -qxF "ACTIONS_DISPATCH=$dispatch" "$dest/workflow.conf" &&
+     ! grep -q "^ACTIONS_DISPATCH=" "$dest/workflow.conf" &&
      ! grep -qE 'tests/(all|workflow-config\.sh)' "$dest/workflow.conf"; then
     pass "$profile has consumer defaults"
   else
-    fail "$profile references missing tests or has the wrong dispatch policy"
+    fail "$profile references missing tests or ships retired settings"
+  fi
+  if [[ -e "$dest/bin/auto_validation/actions.py" || -e "$dest/.github/auto/dispatch.py" ]]; then
+    fail "$profile includes the retired Actions runner"
   fi
   if [[ -e "$dest/.github/CODEOWNERS" || -e "$dest/.github/auto-profiles" ]]; then
     fail "$profile exported framework-only assets or reviewer assignments"

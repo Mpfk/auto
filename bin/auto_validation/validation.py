@@ -2,7 +2,6 @@
 
 import datetime
 import json
-import os
 from pathlib import Path
 import platform
 import re
@@ -11,7 +10,6 @@ import subprocess
 import time
 import uuid
 
-from .actions import Actions, FailedRun, Unavailable, WORKFLOW_PATH
 from .execution import PROOF_VERSION, has_execution_proof
 from .policy import DOCS, digest, policy_for, require
 
@@ -57,22 +55,23 @@ class Validation:
         policy, self.checks = policy_for(repo, args.risk)
         self.identity = dict(schema=SCHEMA, repo=args.repo, pr=args.pr, head=repo.head, base=repo.base,
                              tested_tree=repo.tree, **policy)
-        require(not args.expected_policy or args.expected_policy == policy["policy"], "Stale validation policy")
-        if args.only_actions:
-            subset = json.loads(args.checks)
-            require(isinstance(subset, list) and subset and all(
-                k in self.checks and "github-actions" in self.checks[k]["providers"] for k in subset),
-                "Invalid Actions check selection")
-            self.checks = {k: self.checks[k] for k in subset}
         self.scoped = set()
-        self.legacy_inputs = {}
+        self.legacy_providers = {}
         for name, spec in self.checks.items():
             # Only approved, explicit scopes may narrow the default whole-tree key.
             inputs = repo.inputs(spec.get("inputs"))
             if inputs != repo.tree:
                 self.scoped.add(name)
             key = [name, spec.copy(), inputs, repo.base, policy["policy"]]
-            self.legacy_inputs[name] = digest(key)
+            # Historical fingerprints can reconcile pending work and failures,
+            # never supply coverage. Bind each to the providers it described.
+            legacy = {digest(key): spec["providers"]}
+            if spec["providers"] == ["local", "workspace"]:
+                old = ["github-actions", "local", "workspace"]
+                prior = [name, dict(spec, providers=old), inputs, repo.base, policy["policy"]]
+                legacy[digest(prior)] = old
+                legacy[digest([PROOF_VERSION, *prior])] = old
+            self.legacy_providers[name] = legacy
             spec["inputs"] = digest([PROOF_VERSION, *key])
         result.update(self.identity, issue=args.issue, required=sorted(self.checks), attempts=[], reused=[],
                       missing=sorted(self.checks), availability={}, coverage="incomplete")
@@ -80,8 +79,6 @@ class Validation:
         self.completed_numbers = {}
         self.waiting_for = {}
         self.pending = set()
-        self.action = None
-        self.has_run = False
         self.request = dict(identity=self.identity, checks=self.checks, schema="auto.provider/v1")
 
     def accept(self, reports):
@@ -105,10 +102,12 @@ class Validation:
                     if different and key not in self.scoped:
                         continue
                     spec = self.checks.get(key)
-                    if not (spec and provider in spec["providers"] and check.get("command") == spec["command"]):
+                    fingerprint = check.get("inputs")
+                    if not spec or check.get("command") != spec["command"] or not isinstance(fingerprint, str):
                         continue
-                    legacy = check.get("inputs") == self.legacy_inputs[key]
-                    if check.get("inputs") != spec["inputs"] and not legacy:
+                    legacy = fingerprint != spec["inputs"]
+                    allowed = self.legacy_providers[key].get(fingerprint, ()) if legacy else spec["providers"]
+                    if provider not in allowed:
                         continue
                     execution = (key, provider, attempt.get("id"))
                     number = attempt.get("number")
@@ -182,17 +181,15 @@ class Validation:
             return
         outcome = "PASS" if code == 0 else "FAIL"
         provider = self.args.runner
-        run_id, number = uuid.uuid4().hex, 1
-        if self.args.only_actions:
-            run_id, number = os.environ["GITHUB_RUN_ID"], int(os.environ["GITHUB_RUN_ATTEMPT"])
+        run_id = uuid.uuid4().hex
         execution = dict(check=name, command=check["command"], inputs=check["inputs"], result=outcome,
                          exit=code, duration_ms=int((time.monotonic()-start)*1000), log="sha256:" + digest(output))
-        attempt = dict(id=run_id, number=number, runner=provider, provider=provider, started_at=started,
+        attempt = dict(id=run_id, number=1, runner=provider, provider=provider, started_at=started,
                        environment=environment,
                        finished_at=now(), executed=[execution], skipped=[], outcome=outcome)
         key = (name, provider, run_id)
         self.found[key] = attempt
-        self.completed_numbers[key] = max(number, self.completed_numbers.get(key, 0))
+        self.completed_numbers[key] = 1
 
     def run(self):
         args, result = self.args, self.result
@@ -202,31 +199,6 @@ class Validation:
         if args.adapter:
             remote = host(args.adapter, dict(self.request, operation="lookup"))
             self.accept(remote["reports"])
-        enabled = (not args.only_actions and args.repo and args.pr
-                   and self.repo.config.get("ACTIONS_DISPATCH") == "last-resort"
-                   and any("github-actions" in c["providers"] for c in self.checks.values())
-                   and self.repo.exists(WORKFLOW_PATH))
-        if enabled:
-            # Inspect previous runs even if the workflow was subsequently
-            # disabled. Never turn an observed failure into runner unavailability.
-            candidate = Actions(self.identity)
-            try:
-                candidate.authorize()
-                hosted = candidate.lookup()
-            except Unavailable as error:
-                result["availability"]["github-actions"] = str(error)
-            except FailedRun as error:
-                result["overall"] = "FAIL"
-                result["errors"].append(str(error))
-                return
-            else:
-                if candidate.state == "active":
-                    self.action = candidate
-                else:
-                    result["availability"]["github-actions"] = candidate.state
-                if hosted:
-                    self.accept([hosted])
-                    self.has_run = True
         missing = self.collect()
         if result["errors"]:
             return
@@ -253,8 +225,5 @@ class Validation:
             return
         if self.pending:
             result["errors"].append(f"Reconcile pending checks: {sorted(self.pending)}")
-        elif self.action and not self.has_run and all("github-actions" in self.checks[k]["providers"] for k in missing):
-            result["dispatch"] = self.action.dispatch(missing)
-            result["errors"].append("Waiting for dispatched Actions validation")
         else:
             result["errors"].append("No eligible runner or missing proof for " + ", ".join(sorted(missing)))

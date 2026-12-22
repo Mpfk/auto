@@ -8,7 +8,7 @@ import shlex
 from pathlib import Path
 
 
-PROVIDERS = ("local", "workspace", "github-actions")
+PROVIDERS = ("local", "workspace")
 MODES = (*PROVIDERS, "hybrid", "automatic")
 RISKS = ("docs", "routine", "high")
 DOCS = "auto/documentation"
@@ -88,9 +88,11 @@ def strings(value):
 def policy_for(repo, risk_floor):
     cfg = repo.config
     mode = cfg.get("VALIDATION_MODE", "automatic")
-    dispatch = cfg.get("ACTIONS_DISPATCH", "disabled")
-    require(mode in MODES, f"Unknown VALIDATION_MODE={mode}. Choose one of {MODES}.")
-    require(dispatch in ("disabled", "last-resort"), "ACTIONS_DISPATCH must be disabled or last-resort")
+    require(mode in MODES, f"Unknown VALIDATION_MODE={mode}. Choose one of {MODES}. See docs/auto/UPGRADING.md.")
+    # Older agent snapshots explicitly disabled dispatch. Never reinterpret
+    # an enabled workflow as permission to drop or move its checks.
+    require(cfg.get("ACTIONS_DISPATCH", "disabled") == "disabled",
+            "ACTIONS_DISPATCH is retired. Migrate required checks before removing it. See docs/auto/UPGRADING.md.")
     path = cfg.get("VALIDATION_POLICY")
     rules = {}
     if path:
@@ -128,7 +130,7 @@ def policy_for(repo, risk_floor):
             require(strings(check["inputs"]) and check["inputs"], f"Invalid inputs for {name}")
         providers = check.get("providers", list(PROVIDERS))
         require(strings(providers) and providers and set(providers) <= set(PROVIDERS),
-                f"Invalid providers for {name}")
+                f"Invalid providers for {name}. Choose local or workspace. See docs/auto/UPGRADING.md.")
         tier = check.get("risk", "routine")
         require(tier in RISKS, f"Invalid minimum risk for {name}")
         if RISKS.index(tier) <= RISKS.index(risk):
@@ -141,13 +143,16 @@ def policy_for(repo, risk_floor):
     require(mode == "hybrid" or not assignments, "hybrid assignments require VALIDATION_MODE=hybrid")
     if mode == "hybrid":
         require(set(assignments) - {DOCS} == set(checks), "Incomplete hybrid mapping")
+        # Check every configured assignment, including checks excluded at this risk.
+        for name, assigned in assignments.items():
+            allowed = checks.get(name, {}).get("providers", PROVIDERS)
+            require(strings(assigned) and assigned and set(assigned) <= set(allowed),
+                    f"Invalid hybrid assignment for {name}. Choose local or workspace. See docs/auto/UPGRADING.md.")
     obligations = {}
     for name, check in required.items():
         allowed = set(check.get("providers", PROVIDERS))
         if mode == "hybrid":
-            assigned = assignments.get(name, ["local"] if name == DOCS else None)
-            require(strings(assigned) and assigned and set(assigned) <= allowed,
-                    f"Invalid hybrid assignment for {name}")
+            assigned = assignments.get(name, ["local"])
         elif mode in PROVIDERS:
             require(mode in allowed, f"{name} cannot run under pinned {mode} mode")
             assigned = [mode]
