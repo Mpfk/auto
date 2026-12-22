@@ -3,12 +3,15 @@ import json
 import os
 from pathlib import Path
 import runpy
+import sys
+from unittest.mock import patch
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin/auto-coordinate"
+sys.path.insert(0, str(ROOT / "bin"))
 
 
 def child(issue, path, **more):
@@ -75,6 +78,79 @@ class Coordination(unittest.TestCase):
         with self.assertRaises(ValueError):
             key("login", "secret", sensitive=True)
 
+    def test_restricted_grants_and_unavailable_slots(self):
+        route = self.api["route"]
+        for field, value in [("issue", 9), ("target", "stable"), ("parent", 4)]:
+            self.assertFalse(route(dict(self.request, grant=dict(self.request["grant"],
+                                                                  **{field: value})))["write"])
+        jobs = [child(1, "ui"), child(2, "server"), child(3, "docs")]
+        self.assertEqual(self.api["schedule"](jobs, {}, {1: dict(state="failed", writer="worker-1")})["ready"],
+                         [2, 3])
+
+    def test_duplicate_and_sensitive_findings(self):
+        gh = FakeGitHub()
+        data = dict(component="CSV", symptom="drops rows", reproduction="export two rows",
+                    criteria="round trip", sensitive=False)
+        req = dict(self.request, finding=data, issue=4)
+        req["grant"]["file_findings"] = True
+        for _ in range(2):
+            result = self.api["repair"](gh, req, "sam", None)
+            self.assertFalse(result["assigned"])
+        self.assertEqual(len(gh.tickets), 1)
+        self.assertEqual(len(gh.notes), 1)
+        data["sensitive"] = True
+        with self.assertRaises(ValueError):
+            self.api["repair"](gh, req, "sam", None)
+        self.assertEqual(len(gh.notes), 1)
+
+    def test_claim_recovery_and_retry_limit(self):
+        from argparse import Namespace
+        gh = FakeGitHub()
+        req = dict(self.request, parent=4)
+        steps = self.api["assign"]
+        args = Namespace(issue=1, action="claim", evidence=None)
+        jobs = {1: child(1, "server")}
+        def update():
+            past = self.api["assignment_history"](gh.notes, "sam", 4)
+            return steps(gh, req, "sam", past, {"ready": [1]}, args, jobs)
+        self.assertEqual(update()["state"], "claimed")
+        with self.assertRaises(ValueError):
+            update()
+        for action, evidence in [("started", "receipt"), ("failed", "timeout"),
+                                 ("retry", "repaired"), ("failed", "new timeout")]:
+            args.action, args.evidence = action, evidence
+            update()
+        args.action, args.evidence = "retry", "another retry"
+        with self.assertRaises(ValueError):
+            update()
+        self.assertEqual(len(gh.notes), 5)
+
+    def test_parent_requires_verified_children_and_combined_acceptance(self):
+        gh = FakeGitHub()
+        jobs = {1: child(1, "server"), 2: child(2, "docs")}
+        passed = {i: dict(merged=True, closed=True, cleanup_complete=True) for i in jobs}
+        fn = self.api["close_parent"]
+        req = dict(self.request, parent=4, combined=[sys.executable, "-c", "exit(1)"])
+        with patch.dict(fn.__globals__, {"git": lambda cmd,*a: "head" if cmd=="rev-parse" else "",
+                                         "inspect_children": lambda req: (jobs, passed)}):
+            def close():
+                return fn(req, gh, "sam", gh.parent, jobs)
+            with self.assertRaisesRegex(ValueError, "combined acceptance"):
+                close()
+            self.assertEqual(gh.parent["state"], "open")
+            req["combined"] = [sys.executable, "-c", "exit(0)"]
+            passed[2]["cleanup_complete"] = False
+            with self.assertRaisesRegex(ValueError, "child state"):
+                close()
+            passed[2]["cleanup_complete"] = True
+            gh.parent["state_reason"] = "reopened"
+            with self.assertRaisesRegex(ValueError, "reopened"):
+                close()
+            gh.parent.pop("state_reason")
+            self.assertTrue(close()["closed"])
+            self.assertTrue(close()["closed"])
+            self.assertEqual(gh.closes, 1)
+
     def test_packaged_and_native_rules_match_without_writing_to_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
@@ -102,6 +178,29 @@ class Coordination(unittest.TestCase):
             local = target / "request.json"
             local.write_text(req.read_text())
             self.assertNotEqual(run(ROOT, "route", "--request", local).returncode, 0)
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.notes, self.tickets, self.closes = [], [], 0
+        self.parent = dict(state="open", body="- [ ] #1\n- [ ] #2", labels=[])
+
+    def all(self, path, **params):
+        return self.tickets if path == "issues" else self.notes
+
+    def get(self, path):
+        return dict(sha="head") if path == "commits/main" else self.parent.copy()
+
+    def write(self, method, path, data):
+        if method == "POST" and path.endswith("/comments"):
+            self.notes.append(dict(user=dict(login="sam"), **data))
+        elif method == "POST" and path == "issues":
+            self.tickets.append(dict(number=12, state="open", **data))
+        elif method == "PATCH" and path == "issues/4":
+            self.parent.update(data)
+            self.closes += 1
+        else:
+            raise AssertionError((method, path, data))
 
 
 if __name__ == "__main__":
