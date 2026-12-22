@@ -20,7 +20,7 @@ cat > probe.sh <<'PROBE'
 set -euo pipefail
 [[ -z "${GIT_DIR-}${GIT_INDEX_FILE-}${GIT_WORK_TREE-}${GIT_COMMON_DIR-}" ]]
 [[ "$(pwd -P)" == "$(git rev-parse --show-toplevel)" ]]
-git init -qb main child
+[[ -d child/.git ]] || git init -qb main child
 git -C child config user.name Child
 [[ "$(git -C child rev-parse --show-toplevel)" == "$(pwd -P)/child" ]]
 PROBE

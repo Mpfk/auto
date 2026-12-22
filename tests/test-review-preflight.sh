@@ -3,6 +3,10 @@
 
 set -euo pipefail
 
+# Also safe when invoked directly from hooks outside our dispatcher.
+unset $(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFLIGHT="$ROOT/bin/auto-review-preflight"
 PASS=0

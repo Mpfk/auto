@@ -25,7 +25,9 @@ class Fixture(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.repo = self.root / "repo"
         self.repo.mkdir()
-        self.env = {**os.environ, "GH_TOKEN": "must-not-reach-tests"}
+        local = subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).split()
+        self.env = {k: v for k, v in os.environ.items() if k not in local}
+        self.env.update(GH_TOKEN="must-not-reach-tests", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         self.git("init", "-qb", "main")
         self.git("config", "user.email", "auto@example.invalid")
         self.git("config", "user.name", "Test Auto")
