@@ -66,12 +66,16 @@ class Host:
         self.definitions = []
         self.proven = True
         self.fail_after = None
+        self.merge_tree = HEAD
+        self.merge_commit = None
 
     def get(self, path):
         if path == '':
             return {'full_name': REPO, 'default_branch': 'main'}
         if path == '/user':
             return {'login': 'coordinator'}
+        if path == 'git/commits/' + RESULT:
+            return copy.deepcopy(self.merge_commit)
         if path.startswith('compare/'):
             return dict(status='ahead' if self.proven else 'diverged', merge_base_commit={'sha': RESULT})
         if path.startswith('branches/'):
@@ -100,7 +104,10 @@ class Host:
 
     def graph(self, query, **variables):
         if 'mutation' not in query:
-            return {'repository': {'pullRequest': copy.deepcopy(self.info)}}
+            state = copy.deepcopy(self.info)
+            state.setdefault('baseRefName', self.pr['base']['ref'])
+            state.setdefault('baseRef', {'target': {'oid': self.branches[self.pr['base']['ref']]['commit']['sha']}})
+            return {'repository': {'pullRequest': state}}
         self.writes.append(('GRAPHQL', query, variables))
         if 'enqueuePullRequest' in query:
             self.info['isInMergeQueue'] = True
@@ -124,6 +131,8 @@ class Host:
         elif path == 'pulls/8/merge':
             if data['sha'] != self.pr['head']['sha']:
                 raise auto.Block('stale merge')
+            self.merge_commit = dict(sha=RESULT, tree={'sha': self.merge_tree},
+                                     parents=[{'sha': self.branches['main']['commit']['sha']}])
             self.pr.update(state='closed', merged=True, merge_commit_sha=RESULT, merged_at='2026-03-01T10:00:00Z')
             self.branches['main'] = branch('main', RESULT)
             out = {'merged': True}
@@ -230,7 +239,10 @@ class Lifecycle(unittest.TestCase):
         self.clean.assert_not_called()
 
     def test_reopened_after_completed_cleanup_preserves_issue_and_reused_branch(self):
-        self.host.branches.pop('issue/7')
+        def remove_branch(*args):
+            self.host.branches.pop('issue/7')
+            return self.clean.return_value
+        self.clean.side_effect = remove_branch
         self.assertTrue(self.command()['cleanup_complete'])
         self.host.issue.update(state='open', state_reason=None)
         self.host.branches['issue/7'] = branch('issue/7', OTHER)
@@ -289,7 +301,10 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(any(p == 'pulls/8/merge' for _, p, _ in self.host.writes))
 
     def test_reused_branch_after_completion_is_never_removed_again(self):
-        self.host.branches.pop('issue/7')
+        def remove_branch(*args):
+            self.host.branches.pop('issue/7')
+            return self.clean.return_value
+        self.clean.side_effect = remove_branch
         self.assertTrue(self.command()['cleanup_complete'])
         self.host.branches['issue/7'] = branch('issue/7', OTHER)
         self.assertFalse(self.command('status')['cleanup_complete'])

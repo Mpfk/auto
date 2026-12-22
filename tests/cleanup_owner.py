@@ -133,6 +133,20 @@ class CleanupOwner(unittest.TestCase):
         def command(action='finish'):
             return auto.Work(copy.deepcopy(self.scope), self.host).run(action)
 
+        # Ownership alone cannot prove the integration of a historical task.
+        pending = command('status')
+        self.assertIn('integration tree', pending['blocked'])
+        self.assertFalse(pending['cleanup_complete'])
+        self.assertTrue(git('branch', '--list', 'issue/7'))
+
+        # Model reconciliation with the previously validated tree and the
+        # authenticated commit. The checkout ownership checks still apply.
+        base = self.host.pr['base']['sha']
+        tree = git('rev-parse', self.head + '^{tree}')
+        self.host.merge_commit = dict(sha=RESULT, tree={'sha': tree}, parents=[{'sha': base}])
+        approval = gate.integration_binding(self.host.pr, (base, tree, 'squash'))
+        gate.record(7, 'gate2', 'Verified gate.\n' + approval + '\n' + gate.binding(self.host.pr))
+
         os.chdir(self.root)
         git('clone', '-q', '-b', 'main', 'origin.git', 'other')
         os.chdir('other')

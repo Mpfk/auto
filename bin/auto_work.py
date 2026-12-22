@@ -9,7 +9,7 @@ import sys
 from urllib.parse import quote
 
 from auto_host import Block, GitHub, adapter_call, outside_checkout, require, verify_origin, holds
-from auto_refs import branch_state, prepare_tree, prove_merge, remove_resources, verify_checkout
+from auto_refs import branch_state, prepare_tree, prove_merge, remove_resources, verify_checkout, verify_live_refs, verify_merge_tree
 
 
 SCHEMA = 'auto.work/v1'
@@ -37,11 +37,11 @@ def task_key(scope, pr):
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
-def preflight(scope, pr):
+def preflight(scope, pr, base):
     """Use only the verifier paired with this trusted release, never a PR field or a copied PASS."""
     command = [str(Path(__file__).resolve().with_name('auto-review-preflight')),
-               '--base', pr['base']['sha'], '--expected-head', pr['head']['sha'],
-               '--expected-base', pr['base']['sha'], '--repo', scope['repo'],
+               '--base', base, '--expected-head', pr['head']['sha'],
+               '--expected-base', base, '--repo', scope['repo'],
                '--issue', str(scope['issue']), '--pr', str(pr['number']),
                '--runner', scope.get('runner', 'local'), '--json']
     if scope.get('adapter'):
@@ -129,14 +129,15 @@ def verified_review(host, scope, pr):
     return verdict
 
 
-def conditions(host, scope, pr):
+def conditions(host, scope, pr, base):
     """Use GitHub's effective decision, including required check sources and repository rules."""
     owner, repo = scope['repo'].split('/')
     query = """
     query($owner:String!, $repo:String!, $pr:Int!) {
       repository(owner:$owner,name:$repo) {
         pullRequest(number:$pr) {
-          headRefOid baseRefOid mergeable mergeStateStatus reviewDecision
+          headRefOid baseRefOid baseRefName mergeable mergeStateStatus reviewDecision
+          baseRef { target { oid } }
           isInMergeQueue isMergeQueueEnabled
           reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
         }
@@ -145,6 +146,16 @@ def conditions(host, scope, pr):
     state = host.graph(query, owner=owner, repo=repo, pr=pr['number'])['repository']['pullRequest']
     require(state['headRefOid'] == pr['head']['sha'] and state['baseRefOid'] == pr['base']['sha'],
             'published head or integration base changed. Refresh validation')
+    require(state['baseRefName'] == scope['target'] and state['baseRef']['target']['oid'] == base,
+            'GraphQL live target differs from the pinned branch. Refresh validation')
+    snapshot = pr['base']['sha']
+    require(all(re.fullmatch(r'[0-9a-f]{40}', oid) for oid in (snapshot, base, pr['head']['sha'])),
+            'invalid integration revision')
+    if snapshot != base:
+        comparison = host.get(f'compare/{snapshot}...{base}')
+        require(comparison['status'] == 'ahead' and comparison['merge_base_commit']['sha'] == snapshot,
+                'PR base snapshot is not an ancestor of the live target. Reconcile divergent history')
+    verify_live_refs(host, scope, pr, base)
     threads = state['reviewThreads']
     require(not threads['pageInfo']['hasNextPage'] and all(t['isResolved'] is True for t in threads['nodes']),
             'unresolved or incomplete review threads')
@@ -263,7 +274,7 @@ class Work:
             require(parent['number'] == number and parent['state'] == 'open',
                     'parent closed or changed. Preserve the child for reconciliation')
 
-    def before_write(self, require_closed=False):
+    def before_write(self, require_closed=False, revision=None):
         number = self.scope.get('issue')
         pr = None
         if number is not None:
@@ -278,12 +289,36 @@ class Work:
             if pr:
                 self.check_holds(pr)
         self.check_parent()
+        if revision is not None:
+            expected, base = revision
+            require(pr and pr['state'] == 'open' and pr['draft'] is False
+                    and pr['head']['sha'] == expected['head']['sha']
+                    and pr['base']['sha'] == expected['base']['sha'],
+                    'PR changed before submission. Resume with fresh checks')
+            verify_live_refs(self.host, self.scope, pr, base)
         parent = self.scope.get('parent')
         custom = self.scope.get('hold_labels', [])
         issues = {n: custom for n in (parent, number) if n is not None}
         prs = {pr['number']: custom} if pr else {}
         if hasattr(self.host, 'check_hold_snapshot'):
-            snapshot = self.host.check_hold_snapshot(issues, prs)
+            if revision is None:
+                snapshot = self.host.check_hold_snapshot(issues, prs)
+            else:
+                snapshot = self.host.check_hold_snapshot(issues, prs, revision=pr['number'])
+                node = snapshot[f"pr{pr['number']}"]
+                require(snapshot[f'issue{number}']['state'] == 'OPEN'
+                        and node['state'] == 'OPEN' and node.get('isDraft') is False
+                        and node.get('isInMergeQueue') is False
+                        and node.get('headRefOid') == expected['head']['sha']
+                        and node.get('baseRefOid') == expected['base']['sha'],
+                        'PR or issue changed in final submission snapshot')
+                for side, oid in (('head', expected['head']['sha']), ('base', base)):
+                    ref = node[side + 'Ref']
+                    name = expected[side]['ref']
+                    require(node[side + 'RefName'] == ref['name'] == name
+                            and ref['repository']['nameWithOwner'].lower() == self.scope['repo'].lower()
+                            and ref['target']['oid'] == oid,
+                            'Live ref changed in final submission snapshot. Refresh validation')
             if parent is not None:
                 require(snapshot[f'issue{parent}']['state'] == 'OPEN', 'parent closed or changed')
             if require_closed:
@@ -302,6 +337,18 @@ class Work:
                 fresh = self.host.get(f'pulls/{n}')
                 require(fresh['number'] == n, 'linked PR changed')
                 self.check_holds(fresh)
+                if revision is not None:
+                    same_pr(self.scope, fresh)
+                    require(fresh['state'] == 'open' and fresh['draft'] is False
+                            and fresh['head']['sha'] == expected['head']['sha']
+                            and fresh['base']['sha'] == expected['base']['sha'],
+                            'PR changed before submission')
+            if revision is not None:
+                fresh_issue = self.host.get(f'issues/{number}')
+                self.check_issue(fresh_issue)
+                require(fresh_issue['number'] == number and fresh_issue['state'] == 'open',
+                        'issue closed before submission')
+                verify_live_refs(self.host, self.scope, pr, base)
 
     def write(self, method, path, data=None):
         self.before_write()
@@ -444,9 +491,9 @@ class Work:
         same_pr(self.scope, updated)
         require(updated['state'] == 'open' and updated['number'] == pr['number']
                 and updated['head']['sha'] == pr['head']['sha']
-                and updated['base']['sha'] == pr['base']['sha']
-                and branch_state(self.host, self.scope['target'])['commit']['sha'] == pr['base']['sha'],
+                and updated['base']['sha'] == pr['base']['sha'],
                 'PR or base changed. Resume with fresh checks')
+        verify_live_refs(self.host, self.scope, updated, self.result['base'])
         self.check_holds(updated)
         issue = self.host.get(f"issues/{self.scope['issue']}")
         self.check_issue(issue)
@@ -456,11 +503,14 @@ class Work:
     def finish(self, issue, pr):
         s = self.scope
         identity = dict(repo=s['repo'], issue=issue['number'], pr=pr['number'],
-                        head=pr['head']['sha'], base=pr['base']['sha'])
-        state = conditions(self.host, s, pr)
+                        head=pr['head']['sha'], base=self.result['base'])
+        base = identity['base']
+        state = conditions(self.host, s, pr, base)
         if state['isInMergeQueue']:
             self.result.update(next='await-merge')
             return
+        if s['intent'] == 'implement':
+            self.require_updated_branch(state, pr)
         try:
             self.refresh(pr)
             gate, _ = self.comment(issue['number'], 'gate2')
@@ -470,7 +520,7 @@ class Work:
                 require(s.get('cleanup_owner_digest', owner) == owner,
                         'cleanup owner differs from the trusted scope')
                 s['cleanup_owner_digest'] = owner
-            token = verify_checkout(s, pr)
+            token = verify_checkout(s, pr, base)
             if s['intent'] == 'implement':
                 require(isinstance(token, str) and re.fullmatch(r'[0-9a-f]{64}', token),
                         'missing checkout ownership evidence')
@@ -478,10 +528,11 @@ class Work:
                 require(not owner or digest == owner, 'cleanup owner differs from the original checkout')
                 s['cleanup_owner_digest'] = digest
             self.check_parent()
-            proof = preflight(s, pr)
+            proof = preflight(s, pr, base)
             self.result['validation'] = proof
             require(proof.get('schema') == 'auto.validation/v1'
-                    and proof.get('coverage') == 'complete' and proof.get('tested_tree') and proof.get('policy')
+                    and proof.get('coverage') == 'complete'
+                    and re.fullmatch(r'[0-9a-f]{40}', proof.get('tested_tree') or '') and proof.get('policy')
                     and all(proof.get(k) == v for k, v in identity.items())
                     and proof.get('overall') == proof.get('preflight') == 'PASS'
                     and proof.get('missing') == proof.get('errors') == []
@@ -500,8 +551,11 @@ class Work:
         pr = self.refresh(pr)
         self.set_draft(pr, False)
         pr = self.refresh(pr)
-        state = conditions(self.host, s, pr)
-        self.external(state)
+        state = conditions(self.host, s, pr, base)
+        self.external(state, pr)
+        method = 'queue' if state['isMergeQueueEnabled'] else s.get('method', 'squash')
+        require(method in ('queue', 'merge', 'squash', 'rebase'), 'invalid merge method')
+        integration = (base, proof['tested_tree'], method)
         text = (f"## Review: PASS\n- Provider: `{review['provider']}`\n"
                 f"- Reviewed head SHA: `{identity['head']}`\n- Preflight: `PASS`\n"
                 f"- Finding links: `None`\n- Reviewer: {review['reviewer']} ({review['source']})\n"
@@ -513,7 +567,9 @@ class Work:
             current, _ = self.comment(issue['number'], 'gate2')
             require(current.get('body', '') == previous,
                     'Gate 2 changed. Reconcile the original cleanup owner')
-            self.record(issue['number'], 'gate2', text + '\n\n' + self.owner_binding(pr, digest))
+            gate_text = (text + '\n\n' + self.integration_binding(pr, integration)
+                         + '\n' + self.owner_binding(pr, digest))
+            self.record(issue['number'], 'gate2', gate_text)
         except Block:
             self.set_draft(pr, True)
             raise
@@ -521,37 +577,76 @@ class Work:
         try:
             require(verified_review(self.host, s, pr) == review, 'review changed. Recheck Gate 2')
             current, _ = self.comment(issue['number'], 'gate2')
-            require(self.gate_owner(current.get('body', ''), pr) == digest,
+            require(current.get('body', '') == '<!-- auto/gate2/v1 -->\n' + gate_text
+                    and self.gate_owner(current.get('body', ''), pr) == digest,
                     'Gate 2 cleanup owner changed. Reconcile before merging')
         except Block:
             self.set_draft(pr, True)
             raise
         pr = self.refresh(pr)
         require(pr['draft'] is False, 'PR returned to draft')
-        state = conditions(self.host, s, pr)
-        self.external(state)
-        if state['isMergeQueueEnabled']:
-            self.before_write()
+        state = conditions(self.host, s, pr, base)
+        self.external(state, pr)
+        require(state['isMergeQueueEnabled'] is (method == 'queue'),
+                'Merge queue policy changed. Refresh Gate 2')
+        if method == 'queue':
+            self.before_write(revision=(pr, base))
             self.host.graph("""
             mutation($id:ID!, $head:GitObjectID!) {
               enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { clientMutationId }
             }""", id=pr['node_id'], head=identity['head'])
-            require(conditions(self.host, s, pr)['isInMergeQueue'], 'queue admission not confirmed')
+            require(conditions(self.host, s, pr, base)['isInMergeQueue'], 'queue admission not confirmed')
             self.result.update(next='await-merge')
             return
-        method = s.get('method', 'squash')
-        require(method in ('merge', 'squash', 'rebase'), 'invalid merge method')
         payload = dict(sha=identity['head'], merge_method=method)
         if method != 'rebase':
             payload['commit_title'] = s['title']
-        self.write('PUT', f"pulls/{pr['number']}/merge", payload)
+        self.before_write(revision=(pr, base))
+        self.host.write('PUT', f"pulls/{pr['number']}/merge", payload)
         merged = self.host.get(f"pulls/{pr['number']}")
         same_pr(s, merged)
         require(merged['head']['sha'] == identity['head'], 'merged head differs from review')
-        self.complete(merged, True)
+        self.complete(merged, True, integration)
 
-    @staticmethod
-    def external(state):
+    def require_updated_branch(self, state, pr):
+        if state['mergeStateStatus'] != 'BEHIND':
+            return
+        s = self.scope
+        base, head = self.result['base'], pr['head']['sha']
+        command = f"gh pr update-branch {pr['number']} --repo {s['repo']}"
+        reason = (f"Protected topic update required for {pr['head']['ref']} at {head} "
+                  f"against {s['target']} at {base}. "
+                  f"The default {command} creates a merge commit. ")
+        require(state['isInMergeQueue'] is False,
+                reason + 'PR queue admission must be reconciled before any update')
+        mode = s.get('protected_update')
+        require(s['grant'].get('rewrite') is True and s.get('shared') is False
+                and mode in ('hosted-rebase', 'signed-local'),
+                reason + 'Obtain explicit rewrite authorization and confirm private branch and update policy')
+        name = pr['head']['ref']
+        require(not self.host.all('pulls', state='open', base=name),
+                reason + 'Topic branch has dependent PRs. Reconcile with the coordinator')
+        self.refresh(pr)
+        topic = branch_state(self.host, name)
+        require(topic['protected'] is False and topic['commit']['sha'] == head,
+                reason + 'Topic branch is protected or changed. Reconcile before any update')
+        self.before_write()
+        verify_live_refs(self.host, s, pr, base)
+        instructions = ('Recheck both pinned refs, holds and rewrite permission immediately before updating. '
+                        'Stop on movement or conflicts. ')
+        if mode == 'hosted-rebase':
+            instructions += f'Authorized hosted update: {command} --rebase. '
+        else:
+            ref = 'refs/heads/' + name
+            instructions += (f'From the clean inspected topic checkout, fetch the pinned target and run '
+                             f'git rebase --gpg-sign {base}. Verify rewritten commits, signatures and checks. '
+                             f'Recheck the refs before publishing with git push '
+                             f'--force-with-lease={ref}:{head} origin HEAD:{ref}. ')
+        raise Block(reason + instructions +
+                    'Check out the new head and repeat validation and independent review')
+
+    def external(self, state, pr):
+        self.require_updated_branch(state, pr)
         require(state['reviewDecision'] in ('APPROVED', None), 'GitHub approval required')
         require(state['mergeStateStatus'] == 'CLEAN', 'GitHub checks or protections unresolved')
         require(state['isInMergeQueue'] is False, 'PR is already queued')
@@ -572,7 +667,22 @@ class Work:
             return current[0]
         return None
 
-    def complete(self, pr, mutate):
+    def integration_binding(self, pr, integration):
+        base, tree, method = integration
+        return f"<!-- auto/integration/v1/{task_key(self.scope, pr)}/{base}/{tree}/{method} -->"
+
+    def gate_integration(self, body, pr):
+        prefix = '<!-- auto/integration/'
+        if prefix not in body:
+            return None
+        matches = re.findall(r'^<!-- auto/integration/v1/([0-9a-f]{64})/([0-9a-f]{40})/'
+                             r'([0-9a-f]{40})/(queue|merge|squash|rebase) -->$', body, re.M)
+        require(body.count(prefix) == 1 and len(matches) == 1
+                and matches[0][0] == task_key(self.scope, pr),
+                'Invalid Gate 2 integration binding')
+        return matches[0][1:]
+
+    def complete(self, pr, mutate, integration=None):
         s = self.scope
         prove_merge(self.host, pr, s['target'])
         self.result.update(merged=True, next='cleanup')
@@ -595,6 +705,18 @@ class Work:
             require(owner and body.startswith(marker + f"Complete. Merged #{pr['number']} at `{pr['merge_commit_sha']}`.")
                     and body.endswith(self.owner_binding(pr, owner)),
                     'legacy or unverified cleanup receipt. Reconcile original owner')
+
+        recorded = self.gate_integration(gate.get('body', ''), pr)
+        if complete:
+            require(self.gate_integration(body, pr) == recorded,
+                    'Cleanup receipt integration binding differs from Gate 2')
+        if integration is not None:
+            require(recorded == integration, 'Gate 2 integration proof changed after submission')
+        if recorded is not None:
+            require(bound and owner, 'Missing authenticated Gate 2 integration ownership')
+            verify_merge_tree(self.host, pr, *recorded)
+        else:
+            require(complete, 'Missing approved integration tree for merged PR. Reconcile before completion')
 
         self.result.update(closed=issue['state'] == 'closed')
         if issue['state'] != 'closed':
@@ -638,7 +760,8 @@ class Work:
             raise
         details = ', '.join(name + ' ' + status for name, status in resources.items())
         self.record(number, key, f"Complete. Merged #{pr['number']} at `{pr['merge_commit_sha']}`. "
-                    f"Issue closed. Cleanup verified ({details}).\n\n" + self.owner_binding(pr, owner))
+                    f"Issue closed. Cleanup verified ({details}).\n\n"
+                    + self.integration_binding(pr, recorded) + '\n' + self.owner_binding(pr, owner))
         self.result.update(cleanup_complete=True, next='done')
 
 

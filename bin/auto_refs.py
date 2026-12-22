@@ -23,16 +23,37 @@ def prove_merge(host, pr, target):
             'merge result is not confirmed on ' + target)
 
 
-def verify_checkout(scope, pr):
+def verify_merge_tree(host, pr, base, tree, method):
+    result = pr['merge_commit_sha']
+    commit = host.get('git/commits/' + result)
+    require(commit['sha'] == result and commit['tree']['sha'] == tree,
+            'Merged commit tree differs from approved integration tree. Reconcile before completion')
+    if method in ('squash', 'merge'):
+        require(commit['parents'] and commit['parents'][0]['sha'] == base,
+                'Merged commit first parent differs from approved target. Reconcile before completion')
+
+
+def verify_live_refs(host, scope, pr, base):
+    require(branch_state(host, scope['target'])['commit']['sha'] == base
+            and branch_state(host, pr['head']['ref'])['commit']['sha'] == pr['head']['sha'],
+            'Published head or live target changed. Resume with fresh checks')
+
+
+def verify_checkout(scope, pr, base=None):
+    base = pr['base']['sha'] if base is None else base
     require(git('branch', '--show-current') == pr['head']['ref']
             and git('rev-parse', 'HEAD') == pr['head']['sha'], 'check out the published PR head')
     require(not git('status', '--porcelain', '--untracked-files=all'), 'checkout is dirty')
+    if base != pr['base']['sha']:
+        # Fetch the actual target without modifying the topic branch.
+        git('fetch', '--no-tags', 'origin', 'refs/heads/' + scope['target'])
+        require(git('rev-parse', 'FETCH_HEAD') == base, 'live target changed during fetch')
     if scope.get('paths') is not None:
         paths = scope['paths']
         require(isinstance(paths, list) and paths and all(isinstance(p, str) and p.strip('/') for p in paths),
                 'empty or invalid path ownership')
         changed = git('diff', '--name-only', '-z', '--no-renames',
-                      pr['base']['sha'] + '...' + pr['head']['sha'], '--').split('\0')
+                      base + '...' + pr['head']['sha'], '--').split('\0')
         for name in filter(None, changed):
             require(any(name == p or name.startswith(p.rstrip('/') + '/') for p in paths),
                     'change outside assigned paths. Reconcile ownership with the coordinator')

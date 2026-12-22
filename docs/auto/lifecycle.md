@@ -134,11 +134,73 @@ verified merge, closed issue and completed cleanup finish the child.
    `squash`. Set `method` to `merge` or `rebase` when required. Honor any
    merge queue and wait for confirmation. Only one coordinator submits
    merges for a target at a time. Refresh remaining children after each merge.
+   The final authenticated hold snapshot includes both live branch refs,
+   PR state and draft status. A changed or missing pin blocks submission.
+   GitHub accepts an expected head but provides no atomic expected-base
+   condition, so the resulting commit must also be checked after merge.
+   If a PR still reports an older base snapshot, Auto pins the authenticated
+   target branch SHA, checks it against GraphQL's live base ref and verifies
+   the snapshot is its ancestor using a comparison of exact revisions.
+   Auto fetches the pinned target and repeats integration validation against
+   it. A changed or divergent ref, incomplete host evidence or failed
+   validation stops submission. Required Actions validation that cannot
+   authorize the live revision must wait for the host snapshot to catch up.
+   If GitHub reports `BEHIND`, follow the protected-update procedure below.
+   Auto preserves branch protection and queue requirements.
 6. **Complete.** Verify the merged PR and resulting commit on the intended
-   target, including squash and rebase outcomes. Match the coordinator's
+   target, including squash and rebase outcomes. Gate 2 binds the approved
+   base, integration tree and submission method to the exact task.
+   Read the authenticated merge-result commit and require its tree to
+   match that approval before recording closure, done labels or cleanup.
+   A direct squash or merge must also have the pinned target as first
+   parent. Rebase and queue results must match the tree. On a lost merge
+   response or later status check, apply the same verification from Gate 2
+   and reconcile mismatches without repeating the merge. Already verified
+   historical completion receipts retain their existing ownership checks.
+   Pending historical merges without an integration proof require
+   coordinator reconciliation. Match the coordinator's
    original task record before closing the resolved issue or deleting
    anything. Reconcile the issue and PR to `status/done`. GitHub already
    closes a merged PR. Preserve its history.
+
+## Protected topic updates
+
+A strict up-to-date requirement may block a PR after a sibling merges.
+The default GitHub branch update creates a merge commit that can violate
+Conventional Commit or test-first history rules. Auto reports the pinned live
+target and published topic head and stops for an authorized manual update.
+
+The coordinator must confirm that rewriting the topic is permitted by the
+requester, repository rules and the project's history and signing policy,
+that the branch is private to the task, and that no other writer is active.
+Declare `grant.rewrite: true`, `shared: false` and one trusted
+`protected_update` value in the scope. Auto checks for a protected topic,
+dependent PRs and ref movement before reporting commands.
+
+- `hosted-rebase` permits the reported
+  `gh pr update-branch <PR> --repo <repo> --rebase` command when the host
+  confirms the hosted rewrite meets all project requirements.
+- `signed-local` is the route for projects requiring locally signed commits,
+  including Auto. From the clean assigned topic checkout, verify the origin
+  and confirm local HEAD equals the inspected published topic head. Fetch
+  the target and topic and confirm both still equal the reported SHAs.
+  Rebase with `git rebase --gpg-sign <pinned-base>`. Stop on conflicts
+  and reconcile with the coordinator. Inspect the rewritten commits,
+  signatures, test-first history, scope and integration checks. Immediately
+  before publishing, recheck both live refs, all holds, branch rules and the
+  exclusive writer assignment. With explicit rewrite authorization, publish
+  using `git push --force-with-lease=refs/heads/<topic>:<inspected-head> origin HEAD:refs/heads/<topic>`.
+  The lease must contain the original inspected head. Stop and reconcile
+  if the lease fails or either ref moves.
+
+Recheck the inspected refs and holds immediately before either route. A
+hosted update command does not expose an explicit topic lease, so the
+coordinator must ensure exclusive writing and reconcile any competing
+change. If authorization, policy or ownership is uncertain, stop for
+coordination. Auto performs no automatic rewrite or push. After any changed
+head, confirm the new published head, validate its current integration
+tree and obtain independent review of that exact head before resuming
+`finish`. Existing protection and merge queue rules still apply.
 
 ## Cleanup and retries
 
@@ -172,8 +234,9 @@ been removed. For legacy merged tasks without owner evidence, keep cleanup
 pending and reconcile independently with the original owner and coordinator.
 Do not manufacture a record after merge or copy one into a new clone to
 establish ownership. An explicit original token supplied through trusted
-host policy can verify a pending legacy task with its existing task binding
-and matching local record. A legacy completion comment alone remains
+host policy can verify ownership with the existing task binding and matching
+local record. A pending task still needs the original integration evidence
+and a matching merge result before cleanup. A legacy completion comment alone remains
 pending. A verified completion receipt binds the merge result, owner digest
 and original task. After confirmed cleanup, another host can validate that
 receipt through the authenticated coordinator record without repeating
