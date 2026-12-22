@@ -150,6 +150,20 @@ def repair(gh, req, actor, transport):
     target = gh if tracker == req["repo"] else GitHub(tracker, transport=transport)
     source = req.get("issue") or req.get("parent")
     require(type(source) is int and source > 0, "missing originating issue")
+    origins = {source}
+    if req.get("parent") is not None:
+        require(type(req["parent"]) is int and req["parent"] > 0, "invalid originating parent")
+        origins.add(req["parent"])
+
+    def check_hold(host, number):
+        issue = host.get(f"issues/{number}")
+        require(isinstance(issue.get("labels"), list), "missing labels; verify hold state")
+        require(not holds(issue, req.get("hold_labels", [])), f"issue #{number} is held")
+
+    def check_origins():
+        for number in sorted(origins):
+            check_hold(gh, number)
+
     marker = f"<!-- auto.finding/v1 {key} -->"
     title = f"fix({component}): {symptom}"
     required = ("reproduction", "criteria")
@@ -167,17 +181,24 @@ def repair(gh, req, actor, transport):
                 hits.append(ticket)
         require(len(hits) <= 1, "multiple matching tickets, reconcile first")
         return hits[0] if hits else None
+    check_origins()
     ticket = search()
     if ticket is None:
         require(req["grant"].get("file_findings") is True, "queue finding for the authorized tracker")
+        check_origins()
         target.write("POST", "issues", dict(title=title, body=body))
         ticket = search()
         require(ticket, "ticket write unconfirmed, reconcile before retry")
     number = ticket["number"]
     require(tracker != req["repo"] or number != source, "same issue, repair in scope")
+    def check_links():
+        check_hold(target, number)
+        check_origins()
+
+    check_links()
     if origin not in (ticket.get("body") or ""):
-        note(target, number, f"Related to {origin}", actor)
-    note(gh, source, f"Related finding {tracker}#{number} {marker}", actor)
+        note(target, number, f"Related to {origin}", actor, check_links)
+    note(gh, source, f"Related finding {tracker}#{number} {marker}", actor, check_links)
     return dict(ticket=f"{tracker}#{number}", state=ticket["state"], assigned=False,
                 next="verify existing result" if ticket["state"] == "closed" else "schedule if authorized")
 

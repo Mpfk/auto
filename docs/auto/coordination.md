@@ -104,7 +104,11 @@ this workflow. Use the project's private channel instead.
 Search existing tickets by symptom and component. Run `repair` to reconcile
 matches and reciprocal links. Authorize creation with `grant.file_findings`.
 A separate `finding.tracker` must match `grant.tracker`. Reuse the linked
-ticket across retries. Verify its resolution separately. A ticket never
+ticket across retries. Holds on the originating issue, its parent or the
+target ticket stop filing or linking findings as applicable. Repair rereads
+hold state before creating a ticket or writing reciprocal links. Resume after
+the hold is removed. Findings from completed issues remain supported.
+Verify the ticket's resolution separately. A ticket never
 clears a blocker. Queue a repair outside the current scope. For an authorized
 repair, add one child scope with a fresh agent session, reproduction, allowed
 paths and dependencies. A different session verifies the fix.
