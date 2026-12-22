@@ -1,31 +1,12 @@
-#!/bin/bash
-# Runs the full test suite before allowing a push.
-REPO_ROOT="$(git rev-parse --show-toplevel)"
-source "$REPO_ROOT/workflow.conf"
-
-# Source the shared detection helper
-source "$REPO_ROOT/.githooks/lib/detect.sh"
-
-branch=$(git rev-parse --abbrev-ref HEAD)
-if ! echo "$branch" | grep -qE '^issue/'; then
-  exit 0
-fi
-
-echo "Running test suite before push..."
-
-# Call detect_test_cmd to auto-detect or use existing TEST_CMD
+#!/usr/bin/env bash
+# This early test is never accepted as preflight evidence.
+set -eu
+source "$(dirname "$0")/../lib/detect.sh"
+# Git exports the pushing worktree's directory and index. Let nested test repos
+# resolve their own metadata instead of writing to the caller's shared config.
+unset $(git rev-parse --local-env-vars)
+root="$(git rev-parse --show-toplevel)"
 detect_test_cmd
-
-# If no test command after detection, gracefully skip
-if [ -z "${TEST_CMD:-}" ]; then
-  echo "⚠️  No test command configured or detected. Skipping test suite."
-  echo "Create package.json, pyproject.toml, go.mod, etc. or set TEST_CMD in workflow.conf"
-  exit 0
-fi
-
-# Run the test command
-if ! eval "$TEST_CMD" 2>&1; then
-  echo ""
-  echo "ERROR: Test suite failed. Fix failing tests before pushing."
-  exit 1
-fi
+cd "$root"
+echo "Running configured tests before push..."
+bash -eo pipefail -c "$TEST_CMD"

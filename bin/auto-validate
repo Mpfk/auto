@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec python3 -IB "$(dirname "$0")/auto_validation/__main__.py" validate "$@"

@@ -1,0 +1,220 @@
+"""Revision checks, isolated Git checkouts and repository policy checks."""
+
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+from urllib.parse import unquote, urlsplit
+
+from .policy import DEFAULT_SOURCES, DEFAULT_TESTS, digest, in_roots, matches, require, settings
+
+
+def git(*args, cwd=None, env=None, input=None, check=True):
+    result = subprocess.run(["git", "--no-replace-objects", *args], cwd=cwd, env=env, input=input,
+                            text=True, capture_output=True)
+    if check and result.returncode:
+        raise ValueError(f"git {args[0]} failed: {result.stderr.strip() or result.stdout.strip()}")
+    if not check:
+        return result
+    return result.stdout.rstrip("\n")
+
+
+def files(*args):
+    output = git(*args, "--no-renames", "--name-only", "-z")
+    return output.rstrip("\0").split("\0") if output else []
+
+
+def resolve(ref):
+    return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+
+
+def default_base(name="main"):
+    remote = f"refs/remotes/origin/{name}"
+    return remote if git("rev-parse", "--verify", remote, check=False).returncode == 0 else f"refs/heads/{name}"
+
+
+def change_type(paths, cfg):
+    tests = cfg.get("TEST_DIRS", DEFAULT_TESTS)
+    sources = cfg.get("SRC_DIRS", DEFAULT_SOURCES) + " " + DEFAULT_SOURCES
+    changed_tests = {p for p in paths if in_roots(p, tests) and not p.endswith((".md", ".gitkeep"))}
+    code = [p for p in paths if p not in changed_tests and (
+        in_roots(p, sources) or p.endswith((".py", ".sh", ".js", ".ts", ".go", ".java", ".rb", ".swift",
+                                           ".tsx", ".jsx", ".rs", ".cpp", ".c", ".cs", ".kt", ".php")))]
+    return changed_tests, code
+
+
+def prior_tests(base, head, config, errors):
+    """A subject or a simultaneous first test and implementation is insufficient."""
+    commits = git("rev-list", "--reverse", "--topo-order", f"{base}..{head}").splitlines()
+    if not commits:
+        errors.append("No commits in review range")
+    tests = {}
+    pairs = {}
+    for commit in commits:
+        subject = git("show", "-s", "--format=%s", commit)
+        if not re.fullmatch(r"(feat|fix|test|refactor|docs|chore)(\([\w./-]+\))?!?: .+", subject):
+            errors.append(f"Conventional Commits violation: {subject}")
+        paths = files("diff", f"{commit}^1", commit)
+        changed, code = change_type(paths, config)
+        if code:
+            eligible = [red for red in tests if git("merge-base", "--is-ancestor", red, commit,
+                                                   check=False).returncode == 0]
+            if not eligible:
+                errors.append(f"TDD violation: {subject} needs an earlier test-only commit")
+            else:
+                red = eligible[-1]
+                pairs.setdefault(red, (tests[red], commit))
+        elif changed and re.match(r"test(?:\(|:|!)", subject):
+            tests[commit] = changed
+    return tests, pairs
+
+
+def staged():
+    if git("rev-parse", "--verify", "HEAD", check=False).returncode:
+        return
+    config = settings(Path("workflow.conf").read_text()) if Path("workflow.conf").exists() else {}
+    paths = files("diff", "--cached")
+    if change_type(paths, config)[1]:
+        base = default_base(config.get("MAIN_BRANCH", "main"))
+        changes, _ = prior_tests(base, "HEAD", config, [])
+        require(changes, "TDD violation: commit a failing test before implementation (including managed branches)")
+
+
+class Checkout:
+    def __init__(self, args, tmp):
+        self.head = resolve(args.head)
+        self.base = resolve(args.base or default_base())
+        require(self.head == args.expected_head.lower(), f"Stale review head: expected {args.expected_head}")
+        require(not args.expected_base or args.expected_base.lower() == self.base, "Stale integration base")
+        require(resolve("HEAD") == self.head, "Reviewed head is not the checked-out worktree HEAD")
+        require(git("rev-parse", "--is-shallow-repository") == "false", "Fetch full history before validation")
+        self.paths = files("diff", f"{self.base}...{self.head}")
+        self.base_files = set(git("ls-tree", "-r", "--name-only", "-z", self.base).split("\0"))
+        self.config = settings(self.base_file("workflow.conf")) if self.exists("workflow.conf") else {}
+        self.tmp = tmp
+        self.env = {
+            "PATH": os.environ.get("PATH", os.defpath), "HOME": str(tmp), "TMPDIR": str(tmp),
+            "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_TERMINAL_PROMPT": "0", "GIT_AUTHOR_NAME": "Auto", "GIT_COMMITTER_NAME": "Auto",
+            "GIT_AUTHOR_EMAIL": "auto@example.invalid", "GIT_COMMITTER_EMAIL": "auto@example.invalid",
+        }
+        # No shared writable object store, origin credentials or untracked build inputs.
+        self.repo = tmp / "repo"
+        git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--local", ".", str(self.repo), env=self.env)
+        self.git("remote", "remove", "origin")
+        self.tree = self.git("merge-tree", "--write-tree", self.base, self.head)
+        self.integration = self.head
+        if self.tree != self.git("rev-parse", self.head + "^{tree}"):
+            self.integration = self.git("commit-tree", self.tree, "-p", self.base, "-p", self.head,
+                                        "-m", "chore: temporary integration tree")
+        self.checkout(self.integration)
+
+    def git(self, *args):
+        return git(*args, cwd=self.repo, env=self.env)
+
+    def checkout(self, rev):
+        # Only reset the private clone. No cleanup commands touch the user's checkout.
+        self.git("checkout", "--quiet", "--detach", "--force", rev)
+        self.git("clean", "-ffdqx")
+
+    def exists(self, path):
+        return path in self.base_files
+
+    def base_file(self, path):
+        return git("cat-file", "blob", self.base + ":" + path)
+
+    def execute(self, command):
+        # A reset alone cannot undo repository settings, hook changes or
+        # tool caches. Keep commands and each red/green replay disposable.
+        with tempfile.TemporaryDirectory(dir=self.tmp) as scratch:
+            env = dict(self.env, HOME=scratch, TMPDIR=scratch)
+            work = Path(scratch) / "work"
+            git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--local",
+                str(self.repo), str(work), env=env)
+            git("remote", "remove", "origin", cwd=work, env=env)
+            git("checkout", "--quiet", "--detach", self.git("rev-parse", "HEAD"), cwd=work, env=env)
+            result = subprocess.run(command, cwd=work, env=env, text=True,
+                                    errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, timeout=1800)
+            return result.returncode, result.stdout
+
+    def preflight(self, errors):
+        for path in self.paths:
+            if path.endswith(".md") and not (path.startswith(("docs/", ".agents/", ".github/", ".claude/"))
+                    or path in ("README.md", "AGENTS.md", "CLAUDE.md", "CHANGELOG.md")):
+                errors.append(f"Documentation placement violation: {path}")
+        _, pairs = prior_tests(self.base, self.head, self.config, errors)
+        replay = self.config.get("TDD_REPLAY", "optional")
+        require(replay in ("optional", "required"), "Invalid TDD_REPLAY mode")
+        for red, (tests, green) in pairs.items():
+            body = git("show", "-s", "--format=%B", red)
+            trailers = re.findall(r"^Auto-Red: (.+?) \| (.+)$", body, re.M)
+            if not trailers and replay == "required":
+                errors.append(f"TDD: missing Auto-Red command and assertion on {red}")
+            for script, assertion in trailers:
+                # Never evaluate arbitrary commit text as shell code.
+                require(script in tests and script.endswith((".sh", ".py")), "TDD trailer must name a changed test script")
+                command = ["bash" if script.endswith(".sh") else "python3", "./" + script]
+                self.checkout(red)
+                code, output = self.execute(command)
+                if (code in (0, 126, 127) or assertion not in output or
+                        re.search("command not found|bad interpreter|ModuleNotFoundError", output)):
+                    errors.append(f"TDD: {script} did not reproduce the expected red assertion at {red}")
+                    continue
+                self.checkout(green)
+                if self.execute(command)[0]:
+                    errors.append(f"TDD: {script} did not turn green at {green}")
+        if pairs:
+            self.checkout(self.integration)
+
+    def inputs(self, patterns):
+        if not patterns:
+            return self.tree
+        shared = ["*.lock", "*.lockb", "*-lock.json", "*lock.yaml", "*go.sum", "*package.json",
+                  "*pyproject.toml", "*requirements*.txt", "workflow.conf", ".githooks/*", ".github/workflows/*"]
+        listing = self.git("ls-tree", "-rz", self.tree)
+        selected = []
+        found = False
+        for row in listing.rstrip("\0").split("\0"):
+            if not row:
+                continue
+            path = row.partition("\t")[2]
+            direct = matches(path, patterns)
+            if direct or matches(path, shared):
+                selected.append(row)
+            found |= direct
+        # A missing scope means the dependencies are unknown.
+        return digest(selected) if found else self.tree
+
+    def confirms_previous_tree(self, head, tree):
+        if not (isinstance(head, str) and re.fullmatch("[a-f0-9]{40}", head)):
+            return False
+        result = git("merge-tree", "--write-tree", self.base, head, cwd=self.repo, env=self.env, check=False)
+        return result.returncode == 0 and result.stdout.strip() == tree
+
+    def docs(self):
+        problems = []
+        for path in self.paths:
+            file = self.repo / path
+            if not path.endswith((".md", ".mdx", ".rst", ".txt")) or not file.is_file():
+                continue
+            if self.repo not in file.resolve().parents:
+                problems.append(f"{path}: cannot validate external symlink")
+                continue
+            # Preserve CRLF and bare CR for the line-ending policy.
+            contents = file.read_bytes().decode("utf-8")
+            if not contents.endswith("\n") or "\r" in contents:
+                problems.append(f"{path}: expected LF and final newline")
+            if not path.endswith((".md", ".mdx")):
+                continue
+            text = re.sub(r"(?ms)^(\x60{3,}|~{3,}).*?^\1\s*$|\x60[^\x60]*\x60", "", contents)
+            for href in re.findall(r"\]\(([^()\s]+)(?:\s+[^)]*)?\)", text):
+                parsed = urlsplit(href.strip("<>"))
+                if parsed.scheme or parsed.netloc or not parsed.path:
+                    continue
+                relative = unquote(parsed.path)
+                target = ((self.repo if relative.startswith("/") else file.parent) / relative.lstrip("/")).resolve()
+                if not target.exists() or (target != self.repo and self.repo not in target.parents):
+                    problems.append(f"{path}: invalid local link {href}")
+        return int(bool(problems)), "\n".join(problems)
