@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import re
 import sys
 from unittest.mock import patch
 import subprocess
@@ -31,6 +32,8 @@ class Coordination(unittest.TestCase):
         req = self.request
         self.assertEqual(route(req)["next"], "intake")
         self.assertTrue(route(req)["merge"])
+        self.assertFalse(route(dict(req, merge=False))["merge"])
+        self.assertFalse(route(dict(req, merge="yes"))["merge"])
         self.assertEqual(route(dict(req, issue=9))["next"], "resume")
         self.assertEqual(route(dict(req, parent=4))["next"], "coordinate")
         self.assertFalse(route(dict(req, intent="draft"))["merge"])
@@ -149,6 +152,10 @@ class Coordination(unittest.TestCase):
             gh.parent.pop("state_reason")
             self.assertTrue(close()["closed"])
             self.assertTrue(close()["closed"])
+            gh.parent.update(state="open", state_reason=None)
+            gh.events = [{"event":"reopened"}]
+            with self.assertRaisesRegex(ValueError, "reopened"):
+                close()
             self.assertEqual(gh.closes, 1)
             self.assertEqual(sorted(t["name"] for t in gh.parent["labels"]), ["custom", "status/done"])
 
@@ -161,6 +168,10 @@ class Coordination(unittest.TestCase):
             req = src / "request.json"
             req.write_text(json.dumps(self.request))
             subprocess.run([ROOT / "bin/auto-bundle", "build", bundle], check=True)
+            for doc in bundle.rglob("*.md"):
+                for href in re.findall(r"\]\(([^)]+)\)", doc.read_text()):
+                    if "://" not in href and not href.startswith("#"):
+                        self.assertTrue((doc.parent / href.split("#")[0]).exists(), (doc.name, href))
             def run(root, *args):
                 return subprocess.run([root / "bin/auto-coordinate", *args],
                                       capture_output=True, text=True, cwd=target)
@@ -172,6 +183,14 @@ class Coordination(unittest.TestCase):
                 self.assertEqual(copy.returncode, 0, copy.stderr)
                 self.assertEqual(json.loads(copy.stdout), json.loads(native.stdout))
             self.assertEqual(list(target.iterdir()), [])
+            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=target, check=True)
+            (target / "nested").mkdir()
+            local = target / "from-checkout.json"
+            local.write_bytes(req.read_bytes())
+            for path in [target, target / "nested"]:
+                result = subprocess.run([bundle / "bin/auto-coordinate", "route", "--request", local],
+                                        cwd=path, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, "trusted a request inside a repository")
             (bundle / "docs/auto/playbooks/core.md").write_text("changed")
             result = run(bundle, "route", "--request", req)
             self.assertNotEqual(result.returncode, 0)
@@ -184,9 +203,12 @@ class Coordination(unittest.TestCase):
 class FakeGitHub:
     def __init__(self):
         self.notes, self.tickets, self.closes = [], [], 0
+        self.events = []
         self.parent = dict(state="open", body="- [ ] #1\n- [ ] #2", labels=[{"name":"custom"}, {"name":"status/in-progress"}])
 
     def all(self, path, **params):
+        if path.endswith("/events"):
+            return self.events
         return self.tickets if path == "issues" else self.notes
 
     def get(self, path):
