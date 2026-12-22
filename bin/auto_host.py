@@ -6,7 +6,7 @@ import subprocess
 from urllib.parse import urlencode
 
 
-class Block(Exception):
+class Block(RuntimeError):
     """The coordinator must resolve this condition before advancing."""
 
 

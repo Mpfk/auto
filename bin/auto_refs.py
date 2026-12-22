@@ -64,16 +64,20 @@ def prepare_tree(scope, branch, sha):
     require(git('rev-parse', 'FETCH_HEAD') == sha, 'branch changed during checkout')
     tip = _local(ref)
     require(not tip or tip == sha, 'local branch has unpublished or different work')
-    args = [branch] if tip else ['-b', branch]
     if tip:
         git('worktree', 'add', str(path), branch)
     else:
-        git('worktree', 'add', *args, str(path), sha)
+        git('worktree', 'add', '-b', branch, str(path), sha)
     require(git('-C', str(path), 'rev-parse', 'HEAD') == sha, 'verify the new worktree')
 
 
 def _local(ref):
-    return git('for-each-ref', '--format=%(objectname)', ref)
+    value = git('for-each-ref', '--format=%(refname) %(objectname) %(symref)', ref)
+    if not value:
+        return ''
+    fields = value.split()
+    require(len(fields) == 2 and fields[0] == ref, 'preserve symbolic or ambiguous local ref')
+    return fields[1]
 
 
 def _remote(ref):
@@ -134,7 +138,7 @@ def remove_resources(host, scope, pr):
         git('worktree', 'remove', str(owned))
     require(_owned_tree(scope, ref, head) is None, 'worktree removal not confirmed')
     if local:
-        git('update-ref', '-d', ref, head)
+        git('update-ref', '--no-deref', '-d', ref, head)
     require(not _local(ref) and not _remote(ref), 'branch removal not confirmed')
     return {key: 'removed' if old else 'absent'
             for key, old in [('remote', remote), ('local', local), ('worktree', owned)]}

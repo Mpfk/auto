@@ -1,5 +1,6 @@
 """Idempotent GitHub lifecycle for a single authorized Auto issue."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -7,7 +8,7 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-from auto_host import Block, GitHub, adapter_call, git, outside_checkout, require, verify_origin
+from auto_host import Block, GitHub, adapter_call, outside_checkout, require, verify_origin
 from auto_refs import branch_state, prepare_tree, prove_merge, remove_resources, verify_checkout
 
 
@@ -18,6 +19,23 @@ STATES = {'status/' + s for s in ('draft', 'researching', 'planning', 'ready', '
 HOLDS = {'hold', 'on hold', 'do not merge', 'status/hold', 'status/blocked', 'status/cancelled', 'blocked'}
 CLOSING = re.compile(r'\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?|ing))\s*:?\s+'
                      r'((?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[^/]+/[^/]+/issues/\d+)', re.I)
+
+
+def check_grant(scope, action):
+    grant = scope.get('grant')
+    require(isinstance(grant, dict) and grant.get('implement') is True
+            and all(grant.get(k) == scope[k] for k in ('repo', 'requester'))
+            and all(grant[k] == scope.get(k) for k in ('issue', 'parent', 'target') if k in grant),
+            'development grant does not cover this requester, target or issue')
+    if action == 'finish' and scope['intent'] == 'implement':
+        require(grant.get('merge') is True and scope.get('merge') is True, 'no merge authority')
+
+
+def task_key(scope, pr):
+    # Include the authorized worktree without publishing private machine paths.
+    fields = [scope['repo'], scope['target'], scope['issue'], scope.get('parent'),
+              pr['number'], pr['head']['sha'], pr['head']['ref'], scope.get('worktree')]
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
 def preflight(scope, pr):
@@ -161,15 +179,23 @@ class Work:
             return
         require(intent in ('draft', 'implement') and all(isinstance(s.get(k), str) and s[k].strip()
                 for k in ('repo', 'requester', 'writer', 'target')), 'missing scoped development grant')
-        if action == 'finish' and intent == 'implement':
-            require(s.get('merge') is True, 'no merge authority')
+        check_grant(s, action)
         if action != 'status':
             plan_text(s)
+            require(re.fullmatch(r'(?:feat|fix|docs|test|refactor|chore)(?:\([^)]+\))?: .+', s['title'])
+                    and not CLOSING.search(s['title']), 'use a Conventional Commit title without closing links')
+        require(all(type(n) is int and n > 0 for n in s.get('depends', []))
+                and ('parent' not in s or type(s['parent']) is int and s['parent'] > 0), 'invalid dependency')
+        require(all(isinstance(s.get(k, []), list) for k in ('reviewers', 'repairers', 'hold_labels')),
+                'reviewers, repairers and hold_labels must be lists')
         verify_origin(s['repo'])
         if not self.host:
             self.host = GitHub(s['repo'], s.get('transport'))
         repo = self.host.get('')
         require(repo['full_name'].lower() == s['repo'].lower(), 'repository identity differs')
+        if s.get('coordinator'):
+            self.actor = self.host.get('/user')['login']
+            require(self.actor == s['coordinator'], 'use the designated coordinator account')
         self.result['base'] = branch_state(self.host, s['target'])['commit']['sha']
         issue = self.find_issue(action)
         if not issue:
@@ -264,6 +290,13 @@ class Work:
         path = f"issues/{item['number']}"
         label = 'status/' + phase
         if label not in names(item):
+            if self.scope.get('manage_labels') is True:
+                definitions = self.host.all('labels')
+                if not any(x['name'] == label for x in definitions):
+                    colors = {'in-progress': 'D69E2E', 'review': '805AD5', 'done': '2F855A'}
+                    self.host.write('POST', 'labels', {'name': label, 'color': colors[phase]})
+                    require(any(x['name'] == label for x in self.host.all('labels')),
+                            'new managed label not confirmed')
             self.host.write('POST', path + '/labels', {'labels': [label]})
         for old in (names(item) & STATES) - {label}:
             self.host.write('DELETE', path + '/labels/' + quote(old, safe=''))
@@ -377,8 +410,13 @@ class Work:
                 f"- PR #{pr['number']} from `{s['repo']}:{self.branch}` into `{s['target']}` "
                 f"at `{identity['base']}`\n- Checks: {', '.join(proof['required'])}\n"
                 f"- Criteria: {s['plan']['criteria']}\n\nGate 2 passed for this revision.")
-        self.record(issue['number'], 'gate2', text)
+        self.record(issue['number'], 'gate2', text + '\n\n' + self.binding(pr))
         self.dependencies()
+        try:
+            require(verified_review(self.host, s, pr) == review, 'review changed. Recheck Gate 2')
+        except Block:
+            update_draft(self.host, pr, True)
+            raise
         pr = self.refresh(pr)
         require(pr['draft'] is False, 'PR returned to draft')
         state = conditions(self.host, s, pr)
@@ -393,8 +431,10 @@ class Work:
             return
         method = s.get('method', 'squash')
         require(method in ('merge', 'squash', 'rebase'), 'invalid merge method')
-        self.host.write('PUT', f"pulls/{pr['number']}/merge",
-                        dict(sha=identity['head'], merge_method=method, commit_title=s['title']))
+        payload = dict(sha=identity['head'], merge_method=method)
+        if method != 'rebase':
+            payload['commit_title'] = s['title']
+        self.host.write('PUT', f"pulls/{pr['number']}/merge", payload)
         merged = self.host.get(f"pulls/{pr['number']}")
         same_pr(s, merged)
         require(merged['head']['sha'] == identity['head'], 'merged head differs from review')
@@ -406,6 +446,9 @@ class Work:
         require(state['mergeStateStatus'] == 'CLEAN', 'GitHub checks or protections unresolved')
         require(state['isInMergeQueue'] is False, 'PR is already queued')
 
+    def binding(self, pr):
+        return '<!-- auto/owned/' + task_key(self.scope, pr) + ' -->'
+
     def complete(self, pr, mutate):
         s = self.scope
         prove_merge(self.host, pr, s['target'])
@@ -413,7 +456,10 @@ class Work:
         number = s['issue']
         issue = self.host.get(f'issues/{number}')
         self.check_issue(issue)
+        gate, _ = self.comment(number, 'gate2')
+        bound = gate.get('body', '').endswith(self.binding(pr))
         if mutate:
+            require(bound, 'missing coordinator record for this exact task. Verify ownership before cleanup')
             if issue['state'] != 'closed':
                 self.host.write('PATCH', f'issues/{number}', dict(state='closed', state_reason='completed'))
                 issue = self.host.get(f'issues/{number}')
@@ -424,6 +470,11 @@ class Work:
         key = 'cleanup-' + str(pr['number']) + '-' + pr['head']['sha']
         prior, marker = self.comment(number, key)
         if prior.get('body', '').startswith(marker + 'Complete.'):
+            require(bound and self.result['closed'] and
+                    (mutate or all(names(x) & STATES == {'status/done'} for x in (issue, pr))),
+                    'verify the original coordinator, closed issue and labels')
+            require(not any(x['name'] == self.branch for x in self.host.all('branches')),
+                    'branch reappeared after cleanup. Preserve the new work')
             self.result.update(cleanup_complete=True, next='done')
             return
         if not mutate:
