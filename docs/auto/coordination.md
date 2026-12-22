@@ -72,7 +72,10 @@ trusted absolute `transport` may supply the same GitHub API as `auto-work`.
    coordinator and lifecycle reread the relevant records before writes,
    including merge and cleanup. Lifecycle writes finish with a single read-only
    GitHub GraphQL query for the issue, linked PR and parent, using the configured
-   authenticated transport. Missing records, identity mismatches or incomplete
+   authenticated transport. Direct recovery records also enforce these checks
+   before lifecycle advancement, resolving the linked PR from the scope's
+   approved branch (default `issue/{number}` or the host-assigned branch).
+   Missing records, identity mismatches or incomplete
    label lists block the write. The final read reduces the race window but
    provides no server-side lock. Remove the hold explicitly before resuming.
    The portable pre-push issue status hook also recognizes the built-in holds.

@@ -70,9 +70,13 @@ def names(item):
     return {label['name'] for label in item['labels']}
 
 
+def approved_branch(scope):
+    return scope.get('branch', 'issue/' + str(scope['issue']))
+
+
 def same_pr(scope, pr):
     number = scope['issue']
-    branch = scope.get('branch', 'issue/' + str(number))
+    branch = approved_branch(scope)
     require(all((pr[key]['repo'] or {}).get('full_name', '').lower() == scope['repo'].lower()
                 for key in ('base', 'head')), 'foreign or deleted PR repository')
     require(pr['base']['ref'] == scope['target'] and pr['head']['ref'] == branch,
@@ -216,7 +220,7 @@ class Work:
         number = issue['number']
         s['issue'] = number
         self.result.update(issue=number, closed=issue['state'] == 'closed')
-        self.branch = s.get('branch', 'issue/' + str(number))
+        self.branch = approved_branch(s)
         self.result.update(branch=self.branch)
         require(self.branch not in (s['target'], repo['default_branch']) and
                 re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_./-]*', self.branch) and '..' not in self.branch,
@@ -268,7 +272,7 @@ class Work:
             require(issue['number'] == number, 'issue identity mismatch')
             if require_closed:
                 require(issue['state'] == 'closed', 'issue reopened during cleanup')
-            pr = self.find_pr(number, self.branch)
+            pr = self.find_pr(number, approved_branch(self.scope))
             if self.result['pr'] is not None:
                 require(pr and pr['number'] == self.result['pr'], 'linked PR changed')
             if pr:
