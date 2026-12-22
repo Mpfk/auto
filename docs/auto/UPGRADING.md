@@ -220,6 +220,83 @@ Rules for migration step authoring:
 
 ## Release history
 
+## v2.0.0 (2026-12-22)
+
+### Breaking changes
+
+#### Move routine coordination to the agent
+
+The default `agent` snapshot contains zero workflows. GitHub Native adds the
+hosted PR caller and Copilot setup. The agent now records progress, reconciles
+issues with PRs, verifies a merge, and removes only its own unchanged branches.
+Existing projects retain their workflows until maintainers migrate them.
+
+1. Save the current target SHA, workflow states, branch rules, required app IDs,
+   reviewers, pending requests, project configuration and installed plugin.
+   Keep open work on its existing policy until it finishes or is reconciled.
+2. Select `agent` for projects with complete workspace coverage. Select
+   `github-native` to retain GitHub-hosted checks or Copilot setup. Use
+   `bin/publish-template --ref v2.0.0 --profile agent --out "$preview/agent"`
+   only after the release exists. Replace `agent` with `github-native` for
+   that profile. A historical `--ref` deliberately exports historical code.
+3. Integrate the matching runtime, hooks and instructions in a disposable copy.
+   Merge project-specific rules into `AGENTS.md`, `CLAUDE.md` and provider
+   files. Preserve the project README, changelog, tests, application code,
+   ownership, deployment workflows and any custom checks.
+4. Compare the contents and triggers of `ci-issue-gate.yml`,
+   `issue-native-automation.yml`, `issue-state-guard.yml`, `pr-issue-sync.yml`
+   and `repo-setup.yml` in `.github/workflows/`. Check older split
+   `test-suite.yml`, `workflow-policy.yml`, `conventional-commits.yml`,
+   `labels-sync.yml`, `copilot-setup-steps.yml` and `pr-checks.yml` too.
+   Preserve required behavior and local edits. Retire a trigger only in an
+   authorized change after equivalent coverage passes. A name match alone
+   cannot establish ownership.
+5. Confirm that a routine request links its issue, isolated branch and PR,
+   runs the real test suite, obtains independent review of the latest revision
+   and verifies cleanup. Check that a missing requirement holds the PR in draft.
+   Exercise the full flow in a disposable project before migration.
+
+#### Use trusted verification and replayable tests
+
+The verifier derives checks from approved base policy. Empty or fully skipped
+runs cannot pass. Explicit command overrides and self-reported review or CI
+flags from earlier versions no longer establish coverage.
+
+1. Find old invocations with
+   `git grep -nE -- '--ci-status|--local-review-pass|--test-command|--only-actions|--expected-policy|--checks|ACTIONS_DISPATCH'`.
+   Follow [the dispatch migration](#retiring-on-demand-validation) for any
+   intermediate snapshot with the retired runner. Keep unresolved failures
+   and pending attempts open until reconciled.
+2. Preserve the project's literal `TEST_CMD`, `MAIN_BRANCH`, `SRC_DIRS` and
+   `TEST_DIRS` in `workflow.conf`. Use `VALIDATION_MODE=automatic` and
+   `TDD_REPLAY=required` for the normal case. Describe platform-specific
+   checks in the approved [validation policy](validation.md). Run
+   `bin/setup-hooks` for each participating checkout. Rebuild the private
+   adapter from the same source as the repository tools.
+3. Record a real failing assertion in the initial `Auto-Red` commit.
+   Keep that proof script unchanged through the final head. Run the trusted
+   verifier against the exact base and proposed head. Authenticate reviewer
+   and GitHub status evidence separately. Reuse a check only if a trusted
+   adapter can verify its current identity and outcome.
+4. Confirm the same test fails for its intended reason and passes after the
+   fix. Confirm that a stale review, altered report or skipped suite cannot
+   authorize a merge. Roll back the runtime and its matching policy as a unit
+   if any control regresses.
+
+#### Keep GitHub Native an explicit choice
+
+The reusable workflow retains its inputs and permissions. The qualified
+GitHub Native template calls `Mpfk/auto/.github/workflows/reusable-pr-checks.yml@v1`.
+Do not move an existing caller as a side effect of a snapshot upgrade.
+
+1. Keep `@v1` pinned for the existing contract. Only after the new major
+   channel exists, opt in separately by changing the caller suffix to `@v2`
+   in `.github/workflows/pr-checks.yml` if that channel is desired.
+2. Verify the actual PR contexts `checks / policy`, `checks / test` and
+   `checks / check-commits` with their source app on a real PR. Preserve
+   independent approvals, merge queues and deployment checks. Confirm a
+   failing or missing check blocks merge before accepting any rule change.
+
 ### v0.4.0 (2026-09-18)
 
 Native OpenAI Codex support is a backward-compatible snapshot addition. Existing
