@@ -48,7 +48,7 @@ def _trees():
     return trees
 
 
-def prepare_tree(scope, branch, sha):
+def prepare_tree(scope, branch, sha, before_write):
     """Only create the explicitly reserved path. Never repoint a checkout."""
     if not scope.get('worktree'):
         return
@@ -60,10 +60,12 @@ def prepare_tree(scope, branch, sha):
         require(Path(existing['worktree']).resolve() == path, 'branch already in another worktree')
         return
     require(not path.exists(), 'worktree path is occupied')
+    before_write()
     git('fetch', '--no-tags', 'origin', ref)
     require(git('rev-parse', 'FETCH_HEAD') == sha, 'branch changed during checkout')
     tip = _local(ref)
     require(not tip or tip == sha, 'local branch has unpublished or different work')
+    before_write()
     if tip:
         git('worktree', 'add', str(path), branch)
     else:
@@ -111,7 +113,7 @@ def _owned_tree(scope, ref, head):
     return None
 
 
-def remove_resources(host, scope, pr):
+def remove_resources(host, scope, pr, before_write):
     name, head = pr['head']['ref'], pr['head']['sha']
     ref = 'refs/heads/' + name
     require(scope.get('cleanup') is True and scope.get('released') is True,
@@ -131,13 +133,17 @@ def remove_resources(host, scope, pr):
         require(not host.all('pulls', state='open', head=owner + ':' + name)
                 and not host.all('pulls', state='open', base=name),
                 'branch still used by another open PR')
+        before_write()
         git('push', '--force-with-lease=' + ref + ':' + head, 'origin', ':' + ref)
         require(not _remote(ref), 'remote cleanup not confirmed')
     if owned:
+        before_write()
         require(_owned_tree(scope, ref, head) == owned, 'worktree changed during cleanup')
         git('worktree', 'remove', str(owned))
     require(_owned_tree(scope, ref, head) is None, 'worktree removal not confirmed')
     if local:
+        before_write()
+        require(_owned_tree(scope, ref, head) is None, 'preserve newly checked out branch')
         git('update-ref', '--no-deref', '-d', ref, head)
     require(not _local(ref) and not _remote(ref), 'branch removal not confirmed')
     return {key: 'removed' if old else 'absent'

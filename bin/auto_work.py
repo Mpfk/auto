@@ -62,9 +62,9 @@ def preflight(scope, pr):
     return proof
 
 
-def cleanup(host, scope, pr):
+def cleanup(host, scope, pr, before_write=lambda: None):
     verify_origin(scope['repo'])
-    return remove_resources(host, scope, pr)
+    return remove_resources(host, scope, pr, before_write)
 
 
 def names(item):
@@ -207,6 +207,8 @@ class Work:
             self.actor = self.host.get('/user')['login']
             require(self.actor == s['coordinator'], 'use the designated coordinator account')
         self.result['base'] = branch_state(self.host, s['target'])['commit']['sha']
+        if action != 'status':
+            self.check_parent()
         issue = self.find_issue(action)
         if not issue:
             return
@@ -248,6 +250,22 @@ class Work:
             require(pr, 'open a linked draft PR first')
             self.finish(issue, pr)
 
+    def check_parent(self):
+        number = self.scope.get('parent')
+        if number is not None:
+            parent = self.host.get(f'issues/{number}')
+            self.check_issue(parent)
+            require(parent['number'] == number and parent['state'] == 'open',
+                    'parent closed or changed. Preserve the child for reconciliation')
+
+    def write(self, method, path, data=None):
+        self.check_parent()
+        return self.host.write(method, path, data)
+
+    def set_draft(self, pr, draft):
+        self.check_parent()
+        update_draft(self.host, pr, draft)
+
     def check_holds(self, item):
         held = HOLDS | {name.lower() for name in self.scope.get('hold_labels', [])}
         require(not {name.lower() for name in names(item)} & held, 'explicit hold or cancellation')
@@ -274,7 +292,7 @@ class Work:
         if action == 'status':
             return None
         require(action == 'start', 'create or resolve the issue with start')
-        created = self.host.write('POST', 'issues', {'title': s['title'], 'body': plan_text(s)})
+        created = self.write('POST', 'issues', {'title': s['title'], 'body': plan_text(s)})
         found = self.host.get(f"issues/{created['number']}")
         require(found['title'] == s['title'], 'created issue not confirmed')
         return found
@@ -308,12 +326,12 @@ class Work:
                 definitions = self.host.all('labels')
                 if not any(x['name'] == label for x in definitions):
                     colors = {'in-progress': 'D69E2E', 'review': '805AD5', 'done': '2F855A'}
-                    self.host.write('POST', 'labels', {'name': label, 'color': colors[phase]})
+                    self.write('POST', 'labels', {'name': label, 'color': colors[phase]})
                     require(any(x['name'] == label for x in self.host.all('labels')),
                             'new managed label not confirmed')
-            self.host.write('POST', path + '/labels', {'labels': [label]})
+            self.write('POST', path + '/labels', {'labels': [label]})
         for old in (names(item) & STATES) - {label}:
-            self.host.write('DELETE', path + '/labels/' + quote(old, safe=''))
+            self.write('DELETE', path + '/labels/' + quote(old, safe=''))
         updated = self.host.get(path)
         self.check_holds(updated)
         require(names(updated) & STATES == {label}, 'managed label change not confirmed')
@@ -333,22 +351,22 @@ class Work:
         if current.get('body') == body:
             return
         if current:
-            self.host.write('PATCH', f"issues/comments/{current['id']}", {'body': body})
+            self.write('PATCH', f"issues/comments/{current['id']}", {'body': body})
         else:
-            self.host.write('POST', f'issues/{number}/comments', {'body': body})
+            self.write('POST', f'issues/{number}/comments', {'body': body})
         require(self.comment(number, key)[0].get('body') == body, 'record not confirmed')
 
     def start_branch(self, pr):
         matches = [b for b in self.host.all('branches') if b['name'] == self.branch]
         if not matches:
             require(not pr and 'branch' not in self.scope, 'missing published or host-managed branch')
-            self.host.write('POST', 'git/refs', dict(ref='refs/heads/' + self.branch, sha=self.result['base']))
+            self.write('POST', 'git/refs', dict(ref='refs/heads/' + self.branch, sha=self.result['base']))
         state = branch_state(self.host, self.branch)
         require(state['protected'] is False, 'task branch protected')
         head = state['commit']['sha']
         require(not pr or pr['head']['sha'] == head, 'published head changed')
         self.result['head'] = head
-        prepare_tree(self.scope, self.branch, head)
+        prepare_tree(self.scope, self.branch, head, self.check_parent)
 
     def draft(self, issue, pr):
         s = self.scope
@@ -361,10 +379,10 @@ class Work:
                 body += f"\n\nPart of #{s['parent']}"
             data = dict(title=s['title'], head=self.branch, base=s['target'], draft=True,
                         body=body + '\n\n' + summary)
-            self.host.write('POST', 'pulls', data)
+            self.write('POST', 'pulls', data)
             pr = self.find_pr(issue['number'], self.branch)
         require(pr and pr['state'] == 'open' and pr['head']['sha'] == head, 'draft head not confirmed')
-        update_draft(self.host, pr, True)
+        self.set_draft(pr, True)
         if s.get('summary') and s['summary'] not in pr['body']:
             self.record(pr['number'], 'summary', s['summary'])
         for item in (issue, pr):
@@ -396,6 +414,7 @@ class Work:
         try:
             self.refresh(pr)
             verify_checkout(s, pr)
+            self.check_parent()
             proof = preflight(s, pr)
             self.result['validation'] = proof
             require(proof.get('schema') == 'auto.validation/v1'
@@ -406,17 +425,17 @@ class Work:
                     and isinstance(proof.get('required'), list) and proof['required'],
                     'missing, failed or stale validation evidence')
             if s['intent'] == 'draft':
-                update_draft(self.host, pr, True)
+                self.set_draft(pr, True)
                 self.result.update(next='draft')
                 return
             review = verified_review(self.host, s, pr)
         except Block:
-            update_draft(self.host, pr, True)
+            self.set_draft(pr, True)
             raise
         for item in (issue, pr):
             self.label(item, 'review')
         pr = self.refresh(pr)
-        update_draft(self.host, pr, False)
+        self.set_draft(pr, False)
         pr = self.refresh(pr)
         state = conditions(self.host, s, pr)
         self.external(state)
@@ -432,13 +451,14 @@ class Work:
         try:
             require(verified_review(self.host, s, pr) == review, 'review changed. Recheck Gate 2')
         except Block:
-            update_draft(self.host, pr, True)
+            self.set_draft(pr, True)
             raise
         pr = self.refresh(pr)
         require(pr['draft'] is False, 'PR returned to draft')
         state = conditions(self.host, s, pr)
         self.external(state)
         if state['isMergeQueueEnabled']:
+            self.check_parent()
             self.host.graph("""
             mutation($id:ID!, $head:GitObjectID!) {
               enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { clientMutationId }
@@ -451,7 +471,7 @@ class Work:
         payload = dict(sha=identity['head'], merge_method=method)
         if method != 'rebase':
             payload['commit_title'] = s['title']
-        self.host.write('PUT', f"pulls/{pr['number']}/merge", payload)
+        self.write('PUT', f"pulls/{pr['number']}/merge", payload)
         merged = self.host.get(f"pulls/{pr['number']}")
         same_pr(s, merged)
         require(merged['head']['sha'] == identity['head'], 'merged head differs from review')
@@ -475,29 +495,47 @@ class Work:
         self.check_issue(issue)
         gate, _ = self.comment(number, 'gate2')
         bound = gate.get('body', '').endswith(self.binding(pr))
+        key = 'cleanup-' + str(pr['number']) + '-' + pr['head']['sha']
+        prior, marker = self.comment(number, key)
+        complete = prior.get('body', '').startswith(marker + 'Complete.')
+        self.result.update(closed=issue['state'] == 'closed')
+        if issue['state'] != 'closed':
+            # A lost close response may leave no cleanup record. Read the timeline
+            # before retrying so a human reopening always wins over a retry.
+            reason = 'issue reopened after merge. Preserve the new work'
+            require(not prior and issue.get('state_reason') != 'reopened', reason)
+            for event in self.host.all(f'issues/{number}/events'):
+                if event['event'] == 'reopened':
+                    require(event.get('created_at') and pr.get('merged_at')
+                            and event['created_at'] < pr['merged_at'], reason)
+        if complete:
+            require(not any(x['name'] == self.branch for x in self.host.all('branches')),
+                    'branch reappeared after cleanup. Preserve the new work')
         if mutate:
             require(bound, 'missing coordinator record for this exact task. Verify ownership before cleanup')
             if issue['state'] != 'closed':
-                self.host.write('PATCH', f'issues/{number}', dict(state='closed', state_reason='completed'))
+                self.write('PATCH', f'issues/{number}', dict(state='closed', state_reason='completed'))
                 issue = self.host.get(f'issues/{number}')
             require(issue['state'] == 'closed', 'issue closure not confirmed')
+            self.result.update(closed=True)
             for item in (issue, pr):
                 self.label(item, 'done')
-        self.result.update(closed=issue['state'] == 'closed')
-        key = 'cleanup-' + str(pr['number']) + '-' + pr['head']['sha']
-        prior, marker = self.comment(number, key)
-        if prior.get('body', '').startswith(marker + 'Complete.'):
+        if complete:
             require(bound and self.result['closed'] and
                     (mutate or all(names(x) & STATES == {'status/done'} for x in (issue, pr))),
                     'verify the original coordinator, closed issue and labels')
-            require(not any(x['name'] == self.branch for x in self.host.all('branches')),
-                    'branch reappeared after cleanup. Preserve the new work')
             self.result.update(cleanup_complete=True, next='done')
             return
         if not mutate:
             return
         try:
-            resources = cleanup(self.host, s, pr)
+            def authorized():
+                self.check_parent()
+                fresh = self.host.get(f'issues/{number}')
+                self.check_issue(fresh)
+                require(fresh['state'] == 'closed', 'issue reopened during cleanup')
+            authorized()
+            resources = cleanup(self.host, s, pr, authorized)
         except Block as e:
             self.record(number, key, f"Pending after merge of #{pr['number']}. {e}")
             raise

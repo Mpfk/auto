@@ -102,7 +102,8 @@ verified merge, closed issue and completed cleanup finish the child.
 
 1. **Read.** `status` makes no writes. A request to `plan`, `explain` or
    `review` is read-only for every action. Verify scope, actor, holds and
-   dependencies before advancing. A status label never grants permission.
+   dependencies before advancing. Recheck the parent before changing a child,
+   including immediately before a merge. A status label never grants permission.
 2. **Start.** Record the researched plan and Gate 1 on the issue, reconcile
    managed labels and create or resume `issue/41`. Set `manage_labels: true`
    only with authority to create missing Auto status definitions. Add
@@ -157,7 +158,9 @@ Never remove an active user checkout. A fork, permissions problem, dirty
 tree or moved tip leaves cleanup pending with a reason. If a branch
 reappears after confirmed cleanup, preserve it and investigate ownership.
 
-After a lost response, read `status` and retry the original action only if
+Preserve a deliberately reopened issue even if the previous merge succeeded.
+A pending or completed cleanup receipt and GitHub's reopening history keep
+a retry from closing the issue again. After a lost response, read `status` and retry the original action only if
 still needed. GitHub comments index decisions and record cleanup for the
 authenticated coordinator. They cannot supply validation or reviewer proof.
 When the original host cannot establish ownership or local cleanup, keep the
