@@ -16,6 +16,7 @@ class Execution(Fixture):
             "node-skipped": "ℹ tests 2\nℹ pass 0\nℹ fail 0\nℹ skipped 2",
             "go-empty": "?   example.org/a [no test files]\n?   example.org/b [no test files]",
             "pytest-skipped": "================ 2 skipped in 0.01s ================",
+            "pytest-skip-warning": "========= 1 skipped, 2 warnings in 0.01s =========",
             "pytest-empty": "================ no tests ran in 0.01s ================",
             "pytest-mixed": "================ 1 passed, 2 skipped in 0.01s ================",
             "node-mixed": "ℹ tests 2\nℹ pass 1\nℹ fail 0\nℹ skipped 1",
@@ -41,12 +42,20 @@ class Example(unittest.TestCase):
     def test_skip(self):
         pass
 """)
-        checks["unittest-skipped"] = {"command": "python3 -B -m unittest discover -s tests"}
+        checks["unittest-skipped"] = {"command": "python3 -B -m unittest discover -s tests -p test_skip.py"}
+        self.write("tests/test_mixed.py", """
+from test_skip import Example
+
+class Mixed(Example):
+    def test_pass(self):
+        self.assertTrue(True)
+""")
+        checks["unittest-mixed"] = {"command": "python3 -B -m unittest discover -s tests -p test_mixed.py"}
         self.setup(checks=checks)
         self.change()
         expected = sorted([
             "node-info", "node-color", "node-tap", "node-skipped", "go-empty",
-            "pytest-skipped", "pytest-empty", "plain-skipped", "pattern-missing",
+            "pytest-skipped", "pytest-empty", "pytest-skip-warning", "plain-skipped", "pattern-missing",
             "pattern-empty", "unittest-skipped",
         ])
         for runner in ("local", "workspace"):
@@ -78,6 +87,12 @@ class Example(unittest.TestCase):
         ).hexdigest()
         result = self.validate(*self.history(report))
         self.assertEqual([], result["reused"], "obsolete execution proof was reused")
+        attempt = report["attempts"][0]
+        attempt["outcome"] = "FAIL"
+        attempt["executed"][0].update(result="FAIL", exit=1)
+        result = self.validate(*self.history(report), ok=False)
+        self.assertEqual("FAIL", result["overall"], "legacy failure was lost")
+        self.assertEqual(["unit"], result["missing"])
 
 
 if __name__ == "__main__":

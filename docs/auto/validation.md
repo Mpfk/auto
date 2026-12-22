@@ -43,6 +43,16 @@ A project with several obligations can set `VALIDATION_POLICY=docs/auto/project-
 
 The highest tier wins across both sides of renames. Unknown paths, workflow logic and policy changes are high risk. `--risk high` can raise the minimum. Risk patterns use shell wildcards that match across directories. A check defaults to routine risk and also runs for high risk. Use `risk: docs` to require a check for every change. Documentation checks include file location, LF formatting and local Markdown file links. Add project checks for anchors, generated sites and external URLs. Check commands must fail on missing or skipped required work. Configure a positive `pass_pattern` for runners that can exit successfully with no useful test execution. Include every required matrix member as a separate check.
 
+A successful exit does not establish coverage when a recognized runner summary
+reports zero tests or an entirely skipped suite. The verifier recognizes common
+Node (including TAP and spec reports), unittest, pytest and Go summaries.
+Passing tests alongside skips and Go packages without tests are valid mixed
+results. Static checks and custom commands can succeed without test counts.
+For custom runners, the approved command must enforce useful execution itself
+or configure a positive `pass_pattern` that proves it. Output recognition is
+limited to recognizable summaries and cannot infer test execution from arbitrary
+logs. A matching pattern cannot override recognized empty execution.
+
 | VALIDATION_MODE | Rule |
 | --- | --- |
 | automatic (default) | Reuse verified checks, try the active environment and available host providers, then use eligible Actions only for remaining gaps. |
@@ -57,11 +67,11 @@ The optional per-check `providers` list narrows eligibility. In hybrid mode, map
 
 Commit a failing test first with a Conventional `test` subject. Include a line such as `Auto-Red: tests/test-export.sh | FAIL: expected CSV header` in the commit body. Name a changed shell or Python test script under `TEST_DIRS` and a distinctive assertion from its output. Wrap a language-specific test command in a checked-in script where needed. The script should fail because the behavior is missing, then pass in the implementation commit. A broken runtime does not establish a red test.
 
-Preflight replays that script on the test commit and first implementation commit, even on host-managed branches. Set `TDD_REPLAY=required` on the approved base to require the trailer. Older bases still require an earlier test-only commit and independent verification of the actual failing command and its relevance. Reviewers must confirm coverage of each new behavior and the connection between tests and implementation. Keep a refactor green.
+Preflight requires the trailer and replays that script on the test commit and first implementation commit, including host-managed branches and portable projects with older bases. Independent review must separately confirm the relevance of the failing assertion, coverage of each new behavior and the connection between tests and implementation. Keep a refactor green.
 
 ## Carry results between tasks
 
-Each `auto.validation/v1` report identifies the repo, issue, PR, head, base, tested tree, policy digest, risk, required checks, missing checks, exclusions and attempts. Attempts record provider, execution and attempt IDs, environment, times, command, check input digest, duration, exit and outcome. A log digest identifies output without copying secrets. Keep the source logs in the runner. Only complete verified coverage returns `overall: PASS`. A real failure returns `FAIL`. Missing, stale and pending checks leave the outcome unset.
+Each `auto.validation/v1` report identifies the repo, issue, PR, head, base, tested tree, policy digest, risk, required checks, missing checks, exclusions and attempts. Attempts record provider, execution and attempt IDs, environment, times, command, check input digest, duration, exit and outcome. The check input digest includes the execution proof contract version. Older successful reports must be rerun under the current verifier before they can establish coverage. Unresolved failure and pending evidence still blocks progress. A log digest identifies output without copying secrets. Keep the source logs in the runner. Only complete verified coverage returns `overall: PASS`. A real failure returns `FAIL`. Missing, stale and pending checks leave the outcome unset.
 
 The default verifies direct execution and eligible Actions runs. To reuse workspace or local evidence, the trusted host can supply `--adapter /absolute/path/to/provider` outside the checkout. This is an executable trust boundary. Never take its path or results from PR content. The host must authenticate the source, runner, environment, effective toolchain, command, current attempt, log and input provenance. It must report unresolved failures and superseding attempts. Without that capability, omit the adapter and rerun the checks. Do not implement a reader that merely cats a saved report.
 
