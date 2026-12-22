@@ -21,7 +21,7 @@ if [ $? -ne 0 ]; then
   exit 1
 fi
 
-if echo "$labels" | grep -qiE '^(hold|on hold|do not merge|blocked|status/(blocked|hold|cancelled))$'; then
+if echo "$labels" | grep -qiE '^(hold|on hold|do not merge|do-not-merge|blocked|status/(blocked|hold|cancelled))$'; then
   echo "ERROR: Issue #$issue_number is held. Resolve the blocker before pushing."
   exit 1
 elif echo "$labels" | grep -qE '^status/(in-progress|review|done)$'; then

@@ -11,6 +11,7 @@ import sys
 from urllib.parse import quote
 
 sys.dont_write_bytecode = True
+from auto_host import holds
 BIN = Path(__file__).resolve().parent
 ROOT = BIN.parent
 CONTRACT = "AUTO-CORE-v2"
@@ -129,19 +130,13 @@ def comments(gh, issue):
     return gh.all(f"issues/{issue}/comments")
 
 
-def note(gh, issue, body, actor):
+def note(gh, issue, body, actor, before_write=lambda: None):
     def lookup():
         return any(c["user"]["login"] == actor and c["body"] == body for c in comments(gh, issue))
     if not lookup():
+        before_write()
         gh.write("POST", f"issues/{issue}/comments", dict(body=body))
         require(lookup(), "comment not confirmed, reread before retrying")
-
-
-def holds(issue):
-    return any(label["name"].casefold() in
-               ("hold", "on hold", "status/blocked", "status/cancelled", "do-not-merge",
-                "blocked", "status/hold", "do not merge")
-               for label in issue.get("labels", []))
 
 
 def repair(gh, req, actor, transport):
@@ -198,7 +193,7 @@ def assignment_history(records, actor, parent):
     return history
 
 
-def assign(gh, req, actor, events, result, args, jobs):
+def assign(gh, req, actor, events, result, args, jobs, before_write=lambda: None):
     i, action = args.issue, args.action
     require(i in jobs, "unknown child")
     child, previous = jobs[i], events.get(i, {})
@@ -219,7 +214,8 @@ def assign(gh, req, actor, events, result, args, jobs):
     event = dict(parent=req["parent"], issue=i, writer=child["writer"], state=state,
                  attempt=attempt, evidence=args.evidence or "")
     data = json.dumps(event, sort_keys=True).replace("--", "\\u002d\\u002d")
-    note(gh, req["parent"], f"{EVENT}{data} -->\n#{i} · {state} · {child['writer']} · attempt {attempt}", actor)
+    note(gh, req["parent"], f"{EVENT}{data} -->\n#{i} · {state} · {child['writer']} · attempt {attempt}",
+         actor, before_write)
     require(assignment_history(comments(gh, req["parent"]), actor, req["parent"]).get(i) == event,
             "assignment changed, reconcile before launching")
     return event
@@ -264,11 +260,12 @@ def close_parent(req, gh, actor, parent, jobs):
     command = req["combined"]
     require(isinstance(command, list) and command and all(isinstance(arg, str) for arg in command),
             "combined acceptance command required")
+    custom_holds = [label for child in jobs.values() for label in child.get("hold_labels", [])]
     def confirm():
         fresh = gh.get(endpoint)
         require(not any(event.get("event") == "reopened" for event in gh.all(endpoint + "/events")),
                 "parent reopened after previous work, reconcile the new request")
-        require(not holds(fresh) and fresh["state"] == "open"
+        require(not holds(fresh, custom_holds) and fresh["state"] == "open"
                 and fresh.get("state_reason") != "reopened", "parent closed, reopened or held")
         require(git("rev-parse", "HEAD") == revision == gh.get(target)["sha"]
                 and not git("status", "--porcelain"), "use a clean checkout of the current target")
@@ -279,11 +276,12 @@ def close_parent(req, gh, actor, parent, jobs):
         def managed():
             item = gh.get(endpoint)
             require(item["state"] == "closed" and item.get("state_reason") == "completed"
-                    and not holds(item), "parent closure pending or held")
+                    and not holds(item, custom_holds), "parent closure pending or held")
             return {entry["name"] for entry in item["labels"]} & STATES
         if "status/done" not in managed():
             gh.write("POST", endpoint + "/labels", dict(labels=["status/done"]))
         for label in managed() - {"status/done"}:
+            managed()
             gh.write("DELETE", endpoint + "/labels/" + quote(label, safe=""), None)
         require(managed() == {"status/done"}, "parent label update pending")
     if parent["state"] == "closed":
@@ -303,7 +301,7 @@ def close_parent(req, gh, actor, parent, jobs):
             "child state changed during acceptance")
     confirm()
     note(gh, number, f"Combined acceptance passed at {revision} for " +
-         ", ".join(f"#{i}" for i in jobs) + ". Child merges and cleanup verified.", actor)
+         ", ".join(f"#{i}" for i in jobs) + ". Child merges and cleanup verified.", actor, confirm)
     confirm()
     gh.write("PATCH", endpoint, dict(state="closed", state_reason="completed"))
     finish_labels()
@@ -329,6 +327,9 @@ def coordinate(req, args):
     jobs, states = inspect_children(req)
     events = assignment_history(comments(gh, n), actor, n)
     require(events.keys() <= jobs.keys(), "assigned child missing from request")
+    parent = gh.get(f"issues/{n}")
+    require(not holds(parent) and parent.get("state_reason") != "reopened"
+            and (parent["state"] == "open" or args.action == "close"), "held or closed parent")
     result = schedule(list(jobs.values()), states, events, req.get("limit", 2))
     if args.action == "schedule":
         return result
@@ -337,7 +338,15 @@ def coordinate(req, args):
         return close_parent(req, gh, actor, parent, jobs)
     require(args.issue in jobs and not any(states[args.issue].get(k)
             for k in ("merged", "closed", "blocked")), "child unavailable")
-    return assign(gh, req, actor, events, result, args, jobs)
+    def confirm_assignment():
+        fresh, current = inspect_children(req)
+        require(fresh == jobs and not any(current[args.issue].get(k)
+                for k in ("merged", "closed", "blocked")), "child unavailable")
+        parent = gh.get(f"issues/{n}")
+        require(parent["state"] == "open"
+                and not holds(parent, jobs[args.issue].get("hold_labels", []))
+                and parent.get("state_reason") != "reopened", "parent closed, reopened or held")
+    return assign(gh, req, actor, events, result, args, jobs, confirm_assignment)
 
 
 def main():

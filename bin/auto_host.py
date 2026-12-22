@@ -6,6 +6,17 @@ import subprocess
 from urllib.parse import urlencode
 
 
+HOLDS = frozenset({
+    'hold', 'on hold', 'do not merge', 'do-not-merge', 'blocked',
+    'status/hold', 'status/blocked', 'status/cancelled',
+})
+
+
+def holds(item, custom=()):
+    held = HOLDS | {name.casefold() for name in custom}
+    return any(label['name'].casefold() in held for label in item.get('labels', []))
+
+
 class Block(RuntimeError):
     """The coordinator must resolve this condition before advancing."""
 

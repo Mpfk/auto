@@ -64,7 +64,14 @@ trusted absolute `transport` may supply the same GitHub API as `auto-work`.
 
 1. `schedule` reads live child state. Check ownership, holds, dependencies and
    existing assignments. It reports ready issues, waiting reasons and combined
-   eligibility. No launch occurs in this read.
+   eligibility. No launch occurs in this read. Built-in hold labels are
+   matched case insensitively: `hold`, `on hold`, `do not merge`,
+   `do-not-merge`, `blocked`, `status/hold`, `status/blocked` and
+   `status/cancelled`. Trusted child scopes can add hold labels.
+   A held parent, issue or PR stops affected lifecycle mutations. The
+   coordinator and lifecycle reread the relevant records before writes,
+   including merge and cleanup. Remove the hold explicitly before resuming.
+   The portable pre-push issue status hook also recognizes the built-in holds.
 2. Serialize coordinator calls, including concurrent defect reports. For each
    selected child run `claim --issue 12`. Launch one isolated host worker.
    Check the actual launch receipt before `started --issue 12 --evidence ID`.

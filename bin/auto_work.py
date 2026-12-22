@@ -8,7 +8,7 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-from auto_host import Block, GitHub, adapter_call, outside_checkout, require, verify_origin
+from auto_host import Block, GitHub, adapter_call, outside_checkout, require, verify_origin, holds
 from auto_refs import branch_state, prepare_tree, prove_merge, remove_resources, verify_checkout
 
 
@@ -16,7 +16,6 @@ SCHEMA = 'auto.work/v1'
 READ_ONLY = {'plan', 'review', 'explain'}
 SECTIONS = ('scope', 'research', 'tenets', 'criteria', 'risks', 'tests')
 STATES = {'status/' + s for s in ('draft', 'researching', 'planning', 'ready', 'in-progress', 'review', 'done')}
-HOLDS = {'hold', 'on hold', 'do not merge', 'status/hold', 'status/blocked', 'status/cancelled', 'blocked'}
 CLOSING = re.compile(r'\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?|ing))\s*:?\s+'
                      r'((?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[^/]+/[^/]+/issues/\d+)', re.I)
 
@@ -209,6 +208,8 @@ class Work:
         self.result['base'] = branch_state(self.host, s['target'])['commit']['sha']
         if action != 'status':
             self.check_parent()
+        elif s.get('parent'):
+            self.check_holds(self.host.get(f"issues/{s['parent']}"))
         issue = self.find_issue(action)
         if not issue:
             return
@@ -258,17 +259,32 @@ class Work:
             require(parent['number'] == number and parent['state'] == 'open',
                     'parent closed or changed. Preserve the child for reconciliation')
 
-    def write(self, method, path, data=None):
+    def before_write(self):
+        number = self.scope.get('issue')
+        if number is not None:
+            issue = self.host.get(f'issues/{number}')
+            self.check_issue(issue)
+            require(issue['number'] == number, 'issue identity mismatch')
+            pr = self.find_pr(number, self.branch)
+            if self.result['pr'] is not None:
+                require(pr and pr['number'] == self.result['pr'], 'linked PR changed')
+            if pr:
+                self.check_holds(pr)
         self.check_parent()
+
+    def write(self, method, path, data=None):
+        self.before_write()
         return self.host.write(method, path, data)
 
     def set_draft(self, pr, draft):
-        self.check_parent()
-        update_draft(self.host, pr, draft)
+        self.before_write()
+        fresh = self.host.get(f"pulls/{pr['number']}")
+        self.check_holds(fresh)
+        update_draft(self.host, fresh, draft)
 
     def check_holds(self, item):
-        held = HOLDS | {name.lower() for name in self.scope.get('hold_labels', [])}
-        require(not {name.lower() for name in names(item)} & held, 'explicit hold or cancellation')
+        require(isinstance(item.get('labels'), list), 'missing labels; verify hold state')
+        require(not holds(item, self.scope.get('hold_labels', [])), 'explicit hold or cancellation')
 
     def check_issue(self, issue):
         require('pull_request' not in issue and issue.get('state_reason') != 'not_planned',
@@ -366,7 +382,7 @@ class Work:
         head = state['commit']['sha']
         require(not pr or pr['head']['sha'] == head, 'published head changed')
         self.result['head'] = head
-        prepare_tree(self.scope, self.branch, head, self.check_parent)
+        prepare_tree(self.scope, self.branch, head, self.before_write)
 
     def draft(self, issue, pr):
         s = self.scope
@@ -382,6 +398,7 @@ class Work:
             self.write('POST', 'pulls', data)
             pr = self.find_pr(issue['number'], self.branch)
         require(pr and pr['state'] == 'open' and pr['head']['sha'] == head, 'draft head not confirmed')
+        self.result['pr'] = pr['number']
         self.set_draft(pr, True)
         if s.get('summary') and s['summary'] not in pr['body']:
             self.record(pr['number'], 'summary', s['summary'])
@@ -458,7 +475,7 @@ class Work:
         state = conditions(self.host, s, pr)
         self.external(state)
         if state['isMergeQueueEnabled']:
-            self.check_parent()
+            self.before_write()
             self.host.graph("""
             mutation($id:ID!, $head:GitObjectID!) {
               enqueuePullRequest(input:{pullRequestId:$id, expectedHeadOid:$head}) { clientMutationId }
@@ -530,7 +547,7 @@ class Work:
             return
         try:
             def authorized():
-                self.check_parent()
+                self.before_write()
                 fresh = self.host.get(f'issues/{number}')
                 self.check_issue(fresh)
                 require(fresh['state'] == 'closed', 'issue reopened during cleanup')
