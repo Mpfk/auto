@@ -129,6 +129,44 @@ def verified_review(host, scope, pr):
     return verdict
 
 
+def optional_instability(state):
+    """Only an explicitly optional context can explain a non-clean rollup."""
+    commits = (state.get('commits') or {}).get('nodes')
+    if not isinstance(commits, list) or len(commits) != 1:
+        return False
+    commit = (commits[0] or {}).get('commit') or {}
+    contexts = (commit.get('statusCheckRollup') or {}).get('contexts') or {}
+    if (commit.get('oid') != state['headRefOid']
+            or (contexts.get('pageInfo') or {}).get('hasNextPage') is not False):
+        return False
+    optional_problem = False
+    for check in contexts.get('nodes') or []:
+        if not check or type(check.get('isRequired')) is not bool:
+            return False
+        kind = check.get('__typename')
+        if kind == 'CheckRun':
+            status = check.get('status')
+            result = check.get('conclusion')
+            if status == 'COMPLETED':
+                if result not in ('SUCCESS', 'NEUTRAL', 'SKIPPED', 'FAILURE', 'CANCELLED',
+                                  'TIMED_OUT', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE'):
+                    return False
+                passed = result in ('SUCCESS', 'NEUTRAL', 'SKIPPED')
+            elif status in ('PENDING', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED') and result is None:
+                passed = False
+            else:
+                return False
+        elif kind == 'StatusContext' and check.get('state') in ('SUCCESS', 'ERROR', 'FAILURE', 'PENDING', 'EXPECTED'):
+            passed = check['state'] == 'SUCCESS'
+        else:
+            return False
+        if not passed:
+            if check['isRequired']:
+                return False
+            optional_problem = True
+    return optional_problem
+
+
 def conditions(host, scope, pr, base):
     """Use GitHub's effective decision, including required check sources and repository rules."""
     owner, repo = scope['repo'].split('/')
@@ -139,6 +177,17 @@ def conditions(host, scope, pr, base):
           headRefOid baseRefOid baseRefName mergeable mergeStateStatus reviewDecision
           baseRef { target { oid } }
           isInMergeQueue isMergeQueueEnabled
+          commits(last:1) { nodes { commit {
+            oid
+            statusCheckRollup { contexts(first:100) {
+              pageInfo { hasNextPage }
+              nodes {
+                __typename
+                ... on CheckRun { isRequired(pullRequestNumber:$pr) status conclusion }
+                ... on StatusContext { isRequired(pullRequestNumber:$pr) state }
+              }
+            } }
+          } } }
           reviewThreads(first:100) { nodes { isResolved } pageInfo { hasNextPage } }
         }
       }
@@ -648,7 +697,9 @@ class Work:
     def external(self, state, pr):
         self.require_updated_branch(state, pr)
         require(state['reviewDecision'] in ('APPROVED', None), 'GitHub approval required')
-        require(state['mergeStateStatus'] == 'CLEAN', 'GitHub checks or protections unresolved')
+        status = state['mergeStateStatus']
+        require(status == 'CLEAN' or (status == 'UNSTABLE' and optional_instability(state)),
+                'GitHub checks or protections unresolved')
         require(state['isInMergeQueue'] is False, 'PR is already queued')
 
     def binding(self, pr):
