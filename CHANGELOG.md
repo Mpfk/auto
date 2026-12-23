@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-22
+
+### Fixed
+
+- Auto now lets a verified PR proceed when only optional GitHub checks are
+  pending or failing. Required checks, approvals and project validation still
+  apply. Auto blocks the merge if it cannot verify which checks are required
+  on the current commit ([#192](https://github.com/Mpfk/auto/pull/192)).
+
 ## [2.0.0] - 2026-12-22
 
 ### Breaking Changes
@@ -117,7 +126,8 @@ First properly signed release. Supersedes the unsigned `v0.1.0` pilot tag.
 - Copilot agent definitions (`.github/agents/`) for GitHub-native orchestration.
 - Documentation: `docs/auto/agent-flow.md`, `docs/auto/github-access.md`, `docs/auto/copilot-cloud-setup.md`.
 
-[Unreleased]: https://github.com/Mpfk/auto/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/Mpfk/auto/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/Mpfk/auto/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Mpfk/auto/compare/v0.4.0...v2.0.0
 [0.4.0]: https://github.com/Mpfk/auto/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Mpfk/auto/compare/v0.2.0...v0.3.0
