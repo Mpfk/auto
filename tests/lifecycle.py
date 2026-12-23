@@ -425,6 +425,31 @@ class Lifecycle(unittest.TestCase):
             self.host.info[key] = old
         self.assertFalse(self.host.pr['merged'])
 
+    def unstable(self, *checks, more=False, oid=HEAD):
+        self.host.info.update(mergeStateStatus='UNSTABLE', commits={'nodes': [
+            {'commit': {'oid': oid, 'statusCheckRollup': {'contexts': {
+                'nodes': list(checks), 'pageInfo': {'hasNextPage': more}}}}}]})
+
+    def test_optional_ci_does_not_override_verified_local_coverage(self):
+        self.unstable(dict(__typename='CheckRun', isRequired=False, status='COMPLETED', conclusion='FAILURE'),
+                      dict(__typename='StatusContext', isRequired=True, state='SUCCESS'))
+        self.assertTrue(self.command()['merged'])
+
+    def test_unstable_needs_complete_current_explicit_evidence(self):
+        optional = dict(__typename='StatusContext', isRequired=False, state='PENDING')
+        for required in [dict(__typename='StatusContext', isRequired=True, state='FAILURE'),
+                         dict(__typename='CheckRun', isRequired=True, status='IN_PROGRESS', conclusion=None),
+                         dict(__typename='CheckRun', isRequired=True, status='COMPLETED', conclusion='CANCELLED'),
+                         dict(optional, isRequired=None), {}]:
+            self.unstable(optional, required)
+            self.assertTrue(self.command()['blocked'])
+        for kwargs in [dict(oid=OTHER), dict(more=True)]:
+            self.unstable(optional, **kwargs)
+            self.assertTrue(self.command()['blocked'])
+        self.unstable()
+        self.assertTrue(self.command()['blocked'])
+        self.assertFalse(self.host.pr['merged'])
+
     def test_queue_admission_does_not_close_or_repeat(self):
         self.host.info['isMergeQueueEnabled'] = True
         for _ in range(2):

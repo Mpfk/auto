@@ -88,6 +88,14 @@ ends with the requested work and creates no issues.
 
 ## Validation and GitHub Actions
 
+GitHub can report an unstable PR when optional CI fails or is pending.
+Auto checks GitHub's required flag for each check run and commit status on
+the current head. Only confirmed optional failures or pending results can
+explain an accepted unstable state. Missing, stale, ambiguous or truncated
+evidence blocks that exception. Required checks, reviews, branch rules and
+the project's own test policy still apply. An optional failure that reveals
+a real defect still needs assessment during review.
+
 Agent Native runs without GitHub Actions. Auto reuses verified results and
 runs only missing checks locally or in an approved workspace. If a tool is
 missing, prepare a capable environment within the project's permissions.
