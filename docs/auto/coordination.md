@@ -43,6 +43,20 @@ native links when supported. Never put a closing reference to the parent in a
 child PR. For example, independent shortcuts and CSV export can run together.
 A shared schema update must land before its dependents.
 
+Apply the [issue standard](playbooks/issue.md) to the parent directly.
+The coordinator writes the parent, which never runs `auto-work start`.
+Keep cross-cutting research, rejected designs, ordering and integration
+criteria in its description. Reserve checklist lines beginning with an
+issue reference for actual children. Put a brief explanation after each.
+
+For example, if bulk and preview exports disagree, link both observed
+outputs on the parent. Explain why the same CSV dialect must handle both.
+Record the shared round-trip check and how to recover from partial delivery.
+Each child repeats the relevant observation, its source, the shared constraint
+and its own acceptance test. A link alone is insufficient. Reconcile revised
+decisions in both places, preserving human edits. On completion summarize
+the verified combined result and link the acceptance record.
+
 Add these fields to the trusted request. Each child scope contains the same
 parent, repo, target and requester, plus `issue`, `writer`, `paths` (literal
 repo-relative files or directories), `depends` (sibling numbers) and its own
@@ -119,6 +133,12 @@ For a separate, non-sensitive finding, include the originating `issue` or
 `parent` and a `finding` object with `component`, `symptom`, `reproduction`,
 `criteria` and `sensitive`. Keep secrets and private findings entirely out of
 this workflow. Use the project's private channel instead.
+
+Capture observed and expected results, impact and a safe evidence reference
+in `reproduction`. Supply concrete checks in `criteria`. Filing a finding
+does not approve implementation. Once delegated, research the repair and
+supply the full [plan](lifecycle.md) on its issue number. Preserve the
+origin marker and report above the managed section.
 
 Search existing tickets by symptom and component. Run `repair` to reconcile
 matches and reciprocal links. Authorize creation with `grant.file_findings`.

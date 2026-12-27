@@ -45,14 +45,14 @@ body:
     id: problem
     attributes:
       label: Problem Statement
-      description: What problem does this solve?
+      description: Who is affected, what happens today and what should happen instead?
     validations:
       required: true
   - type: textarea
     id: description
     attributes:
       label: Description
-      description: Additional context and details.
+      description: Include relevant history, related issues, reproduction steps and non-goals.
 
   - type: textarea
     id: affected-areas
@@ -68,28 +68,42 @@ body:
     id: test-impact
     attributes:
       label: Test Impact
-      description: What tests should be added or updated?
+      description: List regression cases, controls and validation commands.
 
   - type: textarea
     id: rollback
     attributes:
       label: Rollback Plan
-      description: How to safely revert if this change causes issues?
+      description: What could go wrong and how can we recover?
   - type: textarea
     id: research
     attributes:
       label: Research
-      description: "Filled in by research agents. Sections: Key Findings, Constraints, Open Questions."
+      description: Cite sources and confidence, explain constraints and distinguish blockers from resolved questions.
+      placeholder: |
+        ### Key findings
+        - Observed behavior, source and implication
+
+        ### Constraints
+        Project tenets and hard limits
+
+        ### Open questions
+        Decision or reason each question can wait
+  - type: textarea
+    id: rationale
+    attributes:
+      label: Alternatives and decision
+      description: Explain which evidence favors the chosen option and what it costs.
   - type: textarea
     id: plan
     attributes:
       label: Plan
-      description: Filled in by orchestrator after research synthesis.
+      description: Number the test-first steps and name the affected components.
   - type: textarea
     id: acceptance-criteria
     attributes:
       label: Acceptance Criteria
-      description: Specific criteria and evidence, including project tenets and combined acceptance for a parent.
+      description: Pair each observable outcome with its verification. Include the combined check for a parent.
   - type: textarea
     id: coordination
     attributes:

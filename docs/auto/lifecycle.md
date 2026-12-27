@@ -24,7 +24,7 @@ command. It does not authenticate itself. Only the coordinator may supply it.
 The CLI does not sandbox an agent who can already run arbitrary GitHub
 commands. Use an isolated control environment for untrusted code.
 
-For a concrete example, a host with authority to implement through draft
+In this fictional CSV project, a host with authority to implement through draft
 could supply this private scope.
 
 ```json
@@ -48,12 +48,44 @@ could supply this private scope.
   "title": "fix(export): preserve quoted commas",
   "paths": ["src/export", "tests/export", "docs/export.md"],
   "plan": {
-    "scope": "Preserve quoted commas on CSV export.",
-    "research": "The exporter currently splits fields on every comma.",
-    "tenets": "Preserve the README's offline operation. Use the existing CSV library.",
-    "criteria": "A quoted field containing a comma round-trips without data loss.",
-    "risks": "Existing newline and quote handling could regress.",
-    "tests": "Add a failing round-trip test and run the export suite."
+    "scope": "Keep a quoted address in one CSV column. Leave import unchanged.",
+    "problem": "Exporting a single address such as Paris, France shifts the postal code into a third column. Spreadsheet users can assign codes to the wrong address.",
+    "background": "The preview already quotes fields. The new bulk path in #38 bypasses it.",
+    "research": [
+      {
+        "finding": "The bulk writer joins raw fields with commas. A two-field row containing Paris, France parses as three values.",
+        "source": "src/export/bulk.py, write_rows and the two-field reproduction",
+        "confidence": "high"
+      },
+      {
+        "finding": "The preview writer already escapes embedded commas and quotes with the built-in CSV library.",
+        "source": "src/export/preview.py, write_preview and tests/export/test_preview.py",
+        "confidence": "high"
+      }
+    ],
+    "constraints": "Existing files use CRLF. Bulk export must stream one row at a time.",
+    "tenets": "Keep the offline workflow promised in README.md and use existing dependencies.",
+    "alternatives": "Replacing commas corrupts addresses. Escaping only commas leaves embedded quotes ambiguous.",
+    "decision": "Use the preview CSV dialect in the bulk writer. It preserves the original value and already handles quotes.",
+    "questions": [
+      {
+        "question": "Should the patch change the delimiter for other locales?",
+        "status": "resolved",
+        "reason": "The format contract in docs/export.md specifies commas. Keep that contract."
+      }
+    ],
+    "steps": [
+      "Reproduce the extra column by reading the exported row with an independent CSV reader.",
+      "Use the existing dialect in write_rows and compare ordinary rows byte for byte.",
+      "Document the address example and verify line endings."
+    ],
+    "criteria": [
+      {"outcome": "The address and postal code round-trip as two unchanged values.", "test": "test_address_round_trip"},
+      {"outcome": "Embedded quotes survive and plain rows retain CRLF.", "test": "test_quotes_and_crlf"}
+    ],
+    "tests": "Run python3 -m unittest discover -s tests/export and compare the plain-row fixture.",
+    "risks": "Opening the stream with newline translation could double line endings.",
+    "recovery": "Revert the bulk writer change and verify the previous plain-row fixture."
   },
   "summary": "The round-trip test covers quoted commas. Link the red and green commits here.",
   "runner": "workspace",
@@ -78,6 +110,44 @@ number. Pin the returned issue number for subsequent calls. Include `parent`
 and a list of prerequisite issue numbers in `depends` when applicable.
 Use `branch` only for an existing host-enforced branch. Dependencies using
 other branch conventions need separate verification by the coordinator.
+
+## Write the issue description
+
+Use the [issue playbook](playbooks/issue.md) and the structured `plan`
+above for every new Gate 1. The example is illustrative. Supply real project
+sources and verify each one. In `research`, use `high`, `medium` or `low`
+confidence. Give each question a reason and status `resolved` or
+`nonblocking`. Use `questions: []` when none remain. A blocking question
+stops work. Give each criterion an outcome and its verification. The reviewer
+receives those same pairs as Markdown checkboxes.
+
+Default `depth` is `full`. For a routine correction set `depth` to
+`routine` and omit inapplicable `background`, `constraints` and
+`alternatives`. Keep the evidence, decision, tests and recovery concise.
+For instance, a broken help link needs the failing URL, the actual destination
+and a link check. It does not need a survey of documentation platforms.
+For a child supply the public writer identity, literal repository-relative
+`paths`, `parent` and applicable `depends` alongside the plan.
+
+The first write places a delimited section in the body, preserving existing
+reporter text and repair links. A coordinator Gate 1 comment records its
+digest. On a revised scope, Auto compares that record with the previous
+section, preserves surrounding text and verifies the write. The host must
+serialize editors. A final read reduces the race with manual edits but a
+whole-body PATCH cannot guarantee atomic comparison. A changed checkbox
+inside the section, missing receipt on replacement or ambiguous marker
+requires reconciliation. Keep the edits, compare with the trusted plan
+and resolve any conflict before retrying. Never invent an approval receipt.
+Keep progress and review notes in comments. Auto records revised decisions
+separately. It rechecks the approved section and receipt after validation
+and before merge submission. After verified merge and closure
+Auto adds the PR and resulting commit to the description. Cleanup has its
+own receipt.
+
+Historical six-string plans remain usable for earlier PRs or recorded
+Gate 1 decisions. To refresh one, supply the complete structured plan.
+Use the matching runtime for all subsequent steps. Older releases cannot
+render the new fields. Keep private grant details outside the plan.
 
 ## How the agent advances work
 

@@ -27,6 +27,10 @@ The record links to trusted evidence and does not independently authorize merge.
 
 Review the full current diff, including security, regressions, test quality,
 TDD order, Conventional Commits, documentation placement and project tenets.
+Read the issue body without relying on chat. Check that the cited sources
+support the findings, the chosen approach addresses them and each criterion
+has an observed result. If review changes the plan, refresh the description
+and Gate 1 within trusted scope before proceeding.
 Verify a qualified human or independent session, separate from authors and
 repairers. For Codex PRs request `@codex review` once per head. If unavailable,
 errored or incomplete after five minutes, use an independent `codex-local`
