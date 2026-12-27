@@ -1,0 +1,5 @@
+{
+  "contract": "AUTO-CORE-v2",
+  "minimum_adapter": 1,
+  "capabilities": ["structured-issues", "task-pins"]
+}

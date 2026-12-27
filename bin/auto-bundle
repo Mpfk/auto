@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = "AUTO-CORE-v2"
@@ -33,13 +34,13 @@ def check(root):
     return meta
 
 
-def build(root):
-    if root == ROOT or ROOT in root.parents:
+def build(root, source_root=ROOT, commit=None):
+    if root == source_root or source_root in root.parents:
         raise ValueError("choose a new destination outside the source repository")
-    if not all((ROOT / name).is_file() for name in REQUIRED):
+    if not all((source_root / name).is_file() for name in REQUIRED):
         raise ValueError("incompatible source, missing a required command or playbook")
     files = set()
-    for pattern in ("README.md", "bin/auto-*", "bin/auto_*.py", "bin/auto_*/*.py",
+    for pattern in (".auto-version", "README.md", "bin/auto-*", "bin/auto_*.py", "bin/auto_*/*.py",
                     "docs/auto/playbooks/*.md", "docs/auto/*.json",
                     "docs/auto/lifecycle.md", "docs/auto/validation.md",
                     "docs/auto/github-access.md", "docs/auto/profiles.md",
@@ -47,15 +48,18 @@ def build(root):
                     "docs/auto/copilot-cloud-setup.md",
                     "docs/auto/coordination.md", "docs/auto/agent-flow.md",
                     ".github/labels.yml", ".githooks/lib/detect.sh"):
-        files.update(p for p in ROOT.glob(pattern) if p.is_file())
+        files.update(p for p in source_root.glob(pattern) if p.is_file())
     root.mkdir(parents=True, exist_ok=False)
     for source in files:
         if source.resolve() != source:
             raise ValueError("symlink in source runtime")
-        dest = root / source.relative_to(ROOT)
+        dest = root / source.relative_to(source_root)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, dest)
-    meta = dict(contract=CONTRACT, files=catalogue(root))
+    if commit is None and (source_root / ".git").exists():
+        commit = subprocess.check_output(["git", "-C", source_root, "rev-parse", "HEAD"],
+                                         text=True).strip()
+    meta = dict(contract=CONTRACT, files=catalogue(root), commit=commit)
     (root / MANIFEST).write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
 
 
