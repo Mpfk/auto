@@ -95,15 +95,25 @@ installation. No repository sync, extra token or hosted workflow is needed.
 For example, a new task in `demo/app` sees `v2.2.0` on `Mpfk/auto`. The
 selector pins the installed `v2.1.0` build and checks open and closed issues
 in `demo/app`. It files `chore(auto): upgrade Auto to v2.2.0` there if needed.
-The original task proceeds on `v2.1.0`. Report `available_version` and the
-`update_issue.url` for a created or existing issue. Keep the upgrade issue
-number separate from the task's `issue`. Opening the advisory grants no
-permission to install, merge or begin a new task.
+The original task proceeds on `v2.1.0`. Report every `available_versions`
+entry and each link or filing warning in `update_issues`. The singular
+fields `available_version` and `update_issue` refer to the newest entry.
+Keep upgrade numbers separate from the task's `issue`. Opening an advisory
+grants no permission to install, merge or begin a new task.
+
+The same lookup also checks for **major upgrades**. If `v3.0.0` is available
+alongside `v2.2.0`, open a separate migration issue in `demo/app` for
+`v3.0.0`. Include breaking changes to review, an approval checkpoint and
+rollback steps. A pending migration must not hide a patch for the current
+line. Report the latest eligible stable release on the installed major and
+the latest stable release in each newer major. Ignore prereleases and moving
+aliases such as `v3`. Project version limits constrain installation. Even a
+wide range never authorizes an automatic major migration.
 
 Match the exact version marker or canonical title. A closed issue remains
 closed. PRs never count as issues. Another repository or another version
 gets its own record. Children, resumes, retries, disabled checks, offline
-discovery and checks without a newer in-range tag create no issues.
+discovery and checks without a qualifying newer tag create no issues.
 
 Use one coordinator or a shared private store per project across hosts.
 The selector locks by repository and version and remembers confirmed issue
