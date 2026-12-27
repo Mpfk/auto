@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 from auto_host import git
-from auto_release import KEY, OID, UPSTREAM, Offline, Source, number
+from auto_release import KEY, UPSTREAM, Offline, Source, number
 
 BUNDLE = runpy.run_path(str(Path(__file__).with_name("auto-bundle")))
 ADAPTER = 1
@@ -23,7 +23,10 @@ def discover(source):
 
 
 def compatible(root):
-    meta = json.loads((root / "docs/auto/runtime.json").read_text())
+    config = root / "docs/auto/runtime.json"
+    if not config.is_file():
+        return False
+    meta = json.loads(config.read_text())
     return (meta["contract"] == BUNDLE["CONTRACT"] and type(meta["minimum_adapter"]) is int
             and 1 <= meta["minimum_adapter"] <= ADAPTER
             and REQUIRED.issubset(meta["capabilities"]))
@@ -36,7 +39,8 @@ def digest(root):
         meta = BUNDLE["check"](root)
         if not compatible(root):
             raise ValueError("missing capabilities")
-        for name in ("auto-work", "auto-coordinate", "auto-validate", "auto-review-preflight"):
+        for name in ("auto-work", "auto-coordinate", "auto-validate", "auto-review-preflight",
+                     "auto-bundle", "auto-codex-review"):
             if not os.access(root / "bin" / name, os.X_OK):
                 raise ValueError("missing executable")
         modes = {p.relative_to(root).as_posix(): p.stat().st_mode & 0o111
@@ -103,9 +107,9 @@ def choose(task, root, cache, state, tmp):
         try:
             tags = discover(source)
             reason = "no newer compatible release"
+            if any(releases[v]["tag"] != tags[v] for v in tags.keys() & releases.keys()):
+                raise ValueError("previously verified tag moved")
             for v in sorted(tags, key=number, reverse=True):
-                if v in releases and releases[v]["tag"] != tags[v]:
-                    raise ValueError("previously verified tag moved")
                 if not (best < number(v) < high and low <= number(v)):
                     continue
                 if mode == "check":
@@ -154,9 +158,12 @@ def select(req, root):
         fcntl.flock(lock, fcntl.LOCK_EX)
         path = cache / "state.json"
         state = json.loads(path.read_text()) if path.exists() else dict(releases={}, repos={})
-        pins = state["repos"].setdefault(req["repo"].casefold(), {})
+        project = state["repos"].setdefault(req["repo"].casefold(), dict(pins={}, issues={}))
+        pins, issues = project["pins"], project["issues"]
         keys = ["operation/" + task["id"]]
         if issue:
+            if issues.setdefault(task["id"], issue) != issue:
+                raise ValueError("conflicting issue for existing operation")
             keys.append(f"issue/{issue}")
         if parent:
             keys.append(f"issue/{parent}")
@@ -174,7 +181,8 @@ def select(req, root):
         identity = selected["digest"]
         if not re.fullmatch("[a-f0-9]{64}", identity) or digest(cache / identity) != identity:
             raise ValueError("runtime integrity failure")
-        if not number(task.get("minimum", "2.0.0")) <= number(selected["version"]) < number(task.get("before", "3.0.0")):
+        if not (number(task.get("minimum", "2.0.0")) <= number(selected["version"])
+                < number(task.get("before", "3.0.0"))):
             raise ValueError("incompatible task pin")
         for key in keys:
             pins[key] = selected
