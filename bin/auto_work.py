@@ -8,13 +8,14 @@ import subprocess
 import sys
 from urllib.parse import quote
 
+import auto_issue
+from auto_issue import SECTIONS, criteria_text, plan_text
 from auto_host import Block, GitHub, adapter_call, outside_checkout, require, verify_origin, holds
 from auto_refs import branch_state, prepare_tree, prove_merge, remove_resources, verify_checkout, verify_live_refs, verify_merge_tree
 
 
 SCHEMA = 'auto.work/v1'
 READ_ONLY = {'plan', 'review', 'explain'}
-SECTIONS = ('scope', 'research', 'tenets', 'criteria', 'risks', 'tests')
 STATES = {'status/' + s for s in ('draft', 'researching', 'planning', 'ready', 'in-progress', 'review', 'done')}
 CLOSING = re.compile(r'\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed)?|resolv(?:e[sd]?|ing))\s*:?\s+'
                      r'((?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[^/]+/[^/]+/issues/\d+)', re.I)
@@ -89,19 +90,6 @@ def same_pr(scope, pr):
                 'missing parent link on PR')
 
 
-def plan_text(scope):
-    plan = scope.get('plan', {})
-    require(isinstance(plan, dict) and all(isinstance(plan.get(k), str) and plan[k].strip() for k in SECTIONS),
-            'Gate 1 requires scope, research, tenets, criteria, risks and tests')
-    detail = '\n\n'.join('## ' + ('Acceptance criteria' if k == 'criteria' else k.capitalize())
-                         + '\n\n' + plan[k] for k in SECTIONS)
-    if scope.get('parent'):
-        detail += '\n\nPart of #' + str(scope['parent'])
-    for dep in scope.get('depends', []):
-        detail += '\n\nDepends on #' + str(dep)
-    return detail
-
-
 def verified_review(host, scope, pr):
     """Read permissioned GitHub approvals or obtain a fresh result from a host reviewer."""
     author = pr['user']['login']
@@ -118,7 +106,7 @@ def verified_review(host, scope, pr):
             return dict(provider='github', reviewer=username, source=review['html_url'])
     require(scope.get('review_adapter'), 'independent current-head review required')
     expected = dict(schema='auto.review/v1', repo=scope['repo'], issue=scope['issue'],
-                    pr=pr['number'], head=pr['head']['sha'], criteria=scope['plan']['criteria'])
+                    pr=pr['number'], head=pr['head']['sha'], criteria=criteria_text(scope['plan']))
     verdict = adapter_call(scope['review_adapter'], expected)
     require(all(verdict.get(k) == v for k, v in expected.items())
             and verdict.get('verdict') == 'PASS' and verdict.get('findings') == []
@@ -301,9 +289,23 @@ class Work:
             self.result['next'] = 'validate' if pr else 'start'
             return
         plan = plan_text(s)
-        decision = 'Gate 1 approved for the plan on this issue.'
-        if issue.get('body') != plan:
-            decision += '\n\n' + plan
+        decision = auto_issue.APPROVED
+        previous, marker = self.comment(number, 'plan')
+        record = previous.get('body', '')
+        if auto_issue.structured(s['plan']):
+            body = auto_issue.revised(issue['body'] or '', record, plan)
+            self.update_description(issue, body)
+            decision += '\n' + auto_issue.receipt(plan)
+            if record and record != marker + decision:
+                revision = auto_issue.digest(record + plan)
+                self.record(number, 'plan-revision-' + revision,
+                            '## Revised decision\n\n' + s['plan']['decision'])
+        else:
+            require(auto_issue.RECEIPT not in record and auto_issue.PREFIX not in (issue['body'] or ''),
+                    'Resume this issue with its structured plan')
+            require(pr or record.startswith(marker + decision), 'New work requires a researched plan')
+            if issue.get('body') != plan:
+                decision += '\n\n' + plan
         self.record(number, 'plan', decision)
         if action == 'start':
             self.label(issue, 'in-progress')
@@ -437,6 +439,7 @@ class Work:
         if action == 'status':
             return None
         require(action == 'start', 'create or resolve the issue with start')
+        require(auto_issue.structured(s['plan']), 'New work requires a researched plan')
         created = self.write('POST', 'issues', {'title': s['title'], 'body': plan_text(s)})
         found = self.host.get(f"issues/{created['number']}")
         require(found['title'] == s['title'], 'created issue not confirmed')
@@ -480,6 +483,23 @@ class Work:
         updated = self.host.get(path)
         self.check_holds(updated)
         require(names(updated) & STATES == {label}, 'managed label change not confirmed')
+
+    def update_description(self, issue, body, closed=False):
+        if issue['body'] == body:
+            return
+        number = issue['number']
+        path = f'issues/{number}'
+        self.before_write(require_closed=closed)
+        # GitHub updates the whole field. Narrow the race and verify both sides.
+        current = self.host.get(path)
+        self.check_issue(current)
+        require(current['number'] == number and current['state'] == ('closed' if closed else 'open')
+                and current['body'] == issue['body'], auto_issue.CONFLICT)
+        self.host.write('PATCH', path, {'body': body})
+        saved = self.host.get(path)
+        self.check_issue(saved)
+        require(saved['number'] == number and saved['body'] == body
+                and saved['state'] == current['state'], 'Issue description update not confirmed')
 
     def comment(self, number, key):
         if not self.actor:
@@ -611,7 +631,7 @@ class Work:
                 f"- PR #{pr['number']} from `{s['repo']}:{self.branch}` into `{s['target']}` "
                 f"at `{identity['base']}`\n- Checks: {', '.join(proof['required'])}\n"
                 f"- Tested tree: `{proof['tested_tree']}`\n- Policy: `{proof['policy']}`\n"
-                f"- Criteria: {s['plan']['criteria']}\n\nGate 2 passed for this revision.")
+                f"- Criteria: {criteria_text(s['plan'])}\n\nGate 2 passed for this revision.")
         try:
             current, _ = self.comment(issue['number'], 'gate2')
             require(current.get('body', '') == previous,
@@ -789,6 +809,12 @@ class Work:
                 issue = self.host.get(f'issues/{number}')
             require(issue['state'] == 'closed', 'issue closure not confirmed')
             self.result.update(closed=True)
+            if not complete:
+                plan_record, _ = self.comment(number, 'plan')
+                decision = plan_record.get('body', '')
+                if auto_issue.RECEIPT in decision:
+                    description = auto_issue.completed(issue['body'] or '', decision, pr)
+                    self.update_description(issue, description, closed=True)
             for item in (issue, pr):
                 self.label(item, 'done')
         if complete:

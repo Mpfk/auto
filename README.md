@@ -11,7 +11,7 @@ Any agent with Git, a test environment and GitHub access can follow this process
 
 **2. Stay within the request.** Start an authorized fix or feature directly. Respect a draft limit. Advice and planning stay read-only. Releases, deployments and settings need their own authority.
 
-**3. Define success on an issue.** Search first. Record the problem, research, assumptions, acceptance criteria and checks. Escalate only unresolved decisions that materially affect the result.
+**3. Define success on an issue.** Search first. Keep the [issue description](docs/auto/playbooks/issue.md) current with the problem, sources, tradeoffs, decision and a check for each criterion. Scale research to the risk. Escalate only unresolved decisions that materially affect the result.
 
 **4. Make each change traceable.** Use a linked issue, `issue/{number}` branch and draft PR per implementation. Record host-assigned branches. Use Conventional Commits and keep the default branch protected.
 

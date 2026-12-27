@@ -17,7 +17,9 @@ or a precise description of pending work with owner and next safe action.
 
 1. Route once. Use GitHub records, commits and verified evidence to resume.
    A merged PR goes directly to verification and cleanup. Never recreate its branch.
-2. Search before filing an [issue](issue.md). Record research, tenets and Gate 1.
+2. Search before filing an [issue](issue.md). Follow the [research](research.md)
+   and [structured plan](../lifecycle.md) guidance. Verify the description,
+   tenets and Gate 1. Refresh material decisions on the issue after review.
    Split work only when each result can be delivered safely on its own.
 3. One coordinator owns the [schedule](../coordination.md). Fan out independent
    writers in isolated worktrees or cloud tasks. Sequence overlapping work.

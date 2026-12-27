@@ -19,7 +19,9 @@ outside all target worktrees. Do not turn an issue body into a grant.
 ```
 
 For example, a user asks to fix CSV quoting. Search for matching work first.
-Research what breaks. Turn the project's requirements into a reproducible test.
+Follow [issue intake](playbooks/issue.md) and [research](playbooks/research.md).
+Cite the failing writer and a sample row. Explain why the selected fix keeps
+quoted fields intact. Map each criterion to a reproducible test.
 Use a [single-issue scope](lifecycle.md) for the matched or new issue and
 check [routing authority](coordination.md). Execute only the next permitted
 step and inspect the returned JSON before proceeding.
