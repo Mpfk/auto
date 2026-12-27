@@ -100,8 +100,44 @@ class Updates(unittest.TestCase):
         baseline = (self.bootstrap / ".auto-version").read_text().strip()
         self.release(baseline)
         self.release("2.8.0", minimum_adapter=99)
-        self.release("2.9.0", capabilities=[])
+        self.release("2.9.0", minimum_adapter=1, capabilities=[])
         self.assertEqual(self.select()["version"], baseline)
+
+    def test_identity_conflicts(self):
+        self.release("2.9.0")
+        self.select(issue=11)
+        with self.subTest("operation can only be bound once"):
+            with self.assertRaisesRegex(ValueError, "conflict"):
+                self.select(issue=12)
+        self.release("2.9.0")
+        self.release("2.10.0")
+        with self.subTest("a newer tag cannot mask movement"):
+            with self.assertRaisesRegex(ValueError, "moved"):
+                self.select("other")
+
+    def test_ineligible_builds(self):
+        self.release("2.8.0")
+        (self.upstream / "docs/auto/runtime.json").unlink()
+        (self.upstream / ".auto-version").write_text("2.9.0")
+        self.git("commit", "-qam", "older publishing format")
+        self.git("tag", "-s", "v2.9.0", "-m", "missing capabilities")
+        choice = self.select()
+        self.assertEqual(choice["version"], "2.8.0")
+        self.assertEqual(choice["commit"], self.git("rev-parse", "v2.8.0^{}"))
+        self.git("tag", "-d", "v2.9.0")
+        self.git("tag", "--no-sign", "-a", "v2.9.0", "-m", "unsigned")
+        with self.assertRaisesRegex(ValueError, "signature"):
+            self.select("unsigned")
+
+    def test_default_policy(self):
+        self.release("2.9.0")
+        self.req["task"].pop("mode")
+        with patch.object(runtime, "download", side_effect=AssertionError("check-only downloaded code")):
+            report = runtime.select(self.req, self.bootstrap)
+        self.assertIn("2.9.0", report["reason"])
+        self.assertEqual(report["source"], "installed")
+        self.assertEqual(report["commit"],
+                         json.loads((self.bootstrap / "auto-runtime.json").read_text())["commit"])
 
     def test_untrusted_release_never_executes(self):
         marker = self.home / "ran"
