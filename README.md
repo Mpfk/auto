@@ -86,6 +86,14 @@ ends with the requested work and creates no issues.
    outside the project. Auto Developer includes a copy. Framework installation
    and a running desktop session are unnecessary in a prepared cloud environment.
 
+Auto [checks for updates](docs/auto/agent-flow.md#check-for-runtime-updates)
+when a new issue task starts. With issue tracking authorized, Auto opens
+one upgrade issue per version in the project where you started work. It
+reuses existing issues, including closed ones. Major releases get migration
+issues alongside updates to the current major. Installation remains manual.
+Retries, child tasks and resumes share the original verified build. No
+background jobs or edits to project files are needed.
+
 ## Validation and GitHub Actions
 
 GitHub can report an unstable PR when optional CI fails or is pending.

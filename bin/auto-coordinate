@@ -436,7 +436,7 @@ def coordinate(req, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("route", "schedule", "claim", "started",
+    parser.add_argument("action", choices=("route", "runtime", "schedule", "claim", "started",
                                           "failed", "retry", "repair", "close"))
     parser.add_argument("--request", required=True, type=Path)
     parser.add_argument("--issue", type=int)
@@ -451,6 +451,21 @@ def main():
     req = read(args.request)
     if args.action == "route":
         return route(req)
+    if args.action == "runtime":
+        from auto_host import verify_origin
+        from auto_runtime import select
+        decision = route(req)
+        require(decision["write"], "runtime selection requires authorized issue work")
+        verify_origin(req["repo"])
+        result = select(req, ROOT)
+        if result.get("available_versions") and req["grant"].get("file_updates") is True:
+            from auto_update_issue import track
+            transport = str(external(req["transport"])) if req.get("transport") else None
+            result["update_issues"] = [
+                dict(version=v, **track(req, result, v, transport))
+                for v in result["available_versions"]]
+            result["update_issue"] = result["update_issues"][0]
+        return dict(decision, **result)
     return coordinate(req, args)
 
 
