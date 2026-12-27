@@ -242,7 +242,13 @@ class Work:
                 for k in ('repo', 'requester', 'writer', 'target')), 'missing scoped development grant')
         check_grant(s, action)
         if action != 'status':
-            plan_text(s)
+            # A completed historical PR needs no new research to finish cleanup.
+            plan = s.get('plan')
+            if auto_issue.structured(plan):
+                plan_text(s)
+            else:
+                require(isinstance(plan, dict) and all(isinstance(plan.get(k), str)
+                        and plan[k].strip() for k in SECTIONS), 'Missing Gate 1 plan')
             require(re.fullmatch(r'(?:feat|fix|docs|test|refactor|chore)(?:\([^)]+\))?: .+', s['title'])
                     and not CLOSING.search(s['title']), 'use a Conventional Commit title without closing links')
         require(all(type(n) is int and n > 0 for n in s.get('depends', []))
@@ -317,6 +323,18 @@ class Work:
             require(pr, 'open a linked draft PR first')
             self.finish(issue, pr)
 
+    def check_description(self):
+        if not auto_issue.structured(self.scope['plan']):
+            return
+        number = self.scope['issue']
+        plan = plan_text(self.scope)
+        record, marker = self.comment(number, 'plan')
+        issue = self.host.get(f'issues/{number}')
+        self.check_issue(issue)
+        require(issue['number'] == number and issue['state'] == 'open'
+                and record.get('body') == marker + auto_issue.APPROVED + '\n' + auto_issue.receipt(plan)
+                and auto_issue.split(issue['body'] or '')[1] == plan, auto_issue.CONFLICT)
+
     def check_parent(self):
         number = self.scope.get('parent')
         if number is not None:
@@ -341,6 +359,7 @@ class Work:
                 self.check_holds(pr)
         self.check_parent()
         if revision is not None:
+            self.check_description()
             expected, base = revision
             require(pr and pr['state'] == 'open' and pr['draft'] is False
                     and pr['head']['sha'] == expected['head']['sha']
@@ -607,6 +626,7 @@ class Work:
                     and proof.get('missing') == proof.get('errors') == []
                     and isinstance(proof.get('required'), list) and proof['required'],
                     'missing, failed or stale validation evidence')
+            self.check_description()
             if s['intent'] == 'draft':
                 self.set_draft(pr, True)
                 self.result.update(next='draft')
@@ -644,6 +664,7 @@ class Work:
             raise
         self.dependencies()
         try:
+            self.check_description()
             require(verified_review(self.host, s, pr) == review, 'review changed. Recheck Gate 2')
             current, _ = self.comment(issue['number'], 'gate2')
             require(current.get('body', '') == '<!-- auto/gate2/v1 -->\n' + gate_text
@@ -812,7 +833,7 @@ class Work:
             if not complete:
                 plan_record, _ = self.comment(number, 'plan')
                 decision = plan_record.get('body', '')
-                if auto_issue.RECEIPT in decision:
+                if auto_issue.structured(s['plan']) or auto_issue.RECEIPT in decision:
                     description = auto_issue.completed(issue['body'] or '', decision, pr)
                     self.update_description(issue, description, closed=True)
             for item in (issue, pr):

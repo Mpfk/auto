@@ -138,7 +138,9 @@ whole-body PATCH cannot guarantee atomic comparison. A changed checkbox
 inside the section, missing receipt on replacement or ambiguous marker
 requires reconciliation. Keep the edits, compare with the trusted plan
 and resolve any conflict before retrying. Never invent an approval receipt.
-Keep progress and review notes in comments. After verified merge and closure
+Keep progress and review notes in comments. Auto records revised decisions
+separately. It rechecks the approved section and receipt after validation
+and before merge submission. After verified merge and closure
 Auto adds the PR and resulting commit to the description. Cleanup has its
 own receipt.
 
