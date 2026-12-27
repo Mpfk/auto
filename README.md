@@ -87,9 +87,11 @@ ends with the requested work and creates no issues.
    and a running desktop session are unnecessary in a prepared cloud environment.
 
 Auto [checks for updates](docs/auto/agent-flow.md#check-for-runtime-updates)
-when a new issue task starts. By default it reports newer releases and keeps
-the installed version. Retries, child tasks and resumes share the original
-verified build. No background jobs or edits to consumer repositories are needed.
+when a new issue task starts. With issue tracking authorized, Auto opens
+one upgrade issue per version in the project where you started work. It
+reuses existing issues, including closed ones. Installation remains manual.
+Retries, child tasks and resumes share the original verified build. No
+background jobs or edits to project files are needed.
 
 ## Validation and GitHub Actions
 

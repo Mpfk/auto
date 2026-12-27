@@ -41,7 +41,9 @@ step and inspect the returned JSON before proceeding.
 
 Starting with Auto 2.1 and Auto Developer 0.4, the installed coordinator
 checks once per new implementation or draft task. **Check-only is the
-default.** It reports a newer stable tag without downloading its code.
+default.** With project authorization, it opens or reuses one GitHub
+upgrade issue per version before the original task runs. It reports the
+advertised tag without installing or downloading its code.
 Opening a GitHub issue alone starts no jobs. Older snapshots need this
 bootstrap once, either through the updated plugin or an approved native
 installation. No repository sync, extra token or hosted workflow is needed.
@@ -62,6 +64,12 @@ installation. No repository sync, extra token or hosted workflow is needed.
    {"task":{"id":"example-host-operation-42","state":"new","minimum":"2.0.1","before":"3.0.0"}}
    ```
 
+   When the requester authorizes upgrade tracking, set `file_updates` to
+   boolean `true` inside the matching trusted `grant`. Set `coordinator` at
+   the top level to the authenticated GitHub login. Use the approved GitHub
+   transport or authenticated CLI with Issues read and write access in the
+   target repository. Without this delegation, keep the check report-only.
+
 3. From the project root, before research or Gate 1, run the installed
    selector. Keep the bootstrap path separate from the returned task path.
 
@@ -81,6 +89,36 @@ installation. No repository sync, extra token or hosted workflow is needed.
    response, reconcile first and reuse that ID. Each child uses its own ID,
    `resume` and the pinned parent number. Never select afresh on a retry.
    Use these bindings through merge and cleanup, even if the plugin changes.
+
+### Upgrade issues
+
+For example, a new task in `demo/app` sees `v2.2.0` on `Mpfk/auto`. The
+selector pins the installed `v2.1.0` build and checks open and closed issues
+in `demo/app`. It files `chore(auto): upgrade Auto to v2.2.0` there if needed.
+The original task proceeds on `v2.1.0`. Report `available_version` and the
+`update_issue.url` for a created or existing issue. Keep the upgrade issue
+number separate from the task's `issue`. Opening the advisory grants no
+permission to install, merge or begin a new task.
+
+Match the exact version marker or canonical title. A closed issue remains
+closed. PRs never count as issues. Another repository or another version
+gets its own record. Children, resumes, retries, disabled checks, offline
+discovery and checks without a newer in-range tag create no issues.
+
+Use one coordinator or a shared private store per project across hosts.
+The selector locks by repository and version and remembers confirmed issue
+numbers under `update-issues/`. Independent stores cannot serialize simultaneous
+first writes. Issue lookup and confirmation use the host's GitHub transport
+separately from the Git discovery timeout.
+
+- `unavailable` means filing could not proceed. Report it, check the login,
+  project permissions and holds, and recheck any task constraints.
+- `pending` means the write could not be confirmed. The original task keeps
+  its build. Later fresh checks can recover a matching issue without another
+  POST. Search open and closed issues and verify the original request outcome.
+  Only after confirming no issue was created, have the coordinator remove
+  the matching pending JSON receipt by repo and version with all writers idle.
+  Preserve confirmed receipts, locks and task pins.
 
 ### Host policy and recovery
 

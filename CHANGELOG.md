@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Check for stable Auto releases at new issue intake. Check-only is the
-  default. Keep a verified runtime per task and support separately authorized
+  default. Authorized projects get one GitHub upgrade issue per version while
+  the task keeps its original build. Support separately authorized
   signed updates outside consumer checkouts ([#197](https://github.com/Mpfk/auto/issues/197)).
 - Carry sourced research, constraints, decisions and testable criteria into
   issue descriptions and preserve reporter edits during revisions
