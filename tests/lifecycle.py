@@ -337,6 +337,8 @@ class Lifecycle(unittest.TestCase):
         self.scope.pop('issue')
         self.host.issue = self.host.pr = None
         self.host.branches.pop('issue/7')
+        from issue_description import example
+        self.scope.update(plan=example(), paths=['src/search.py'])
         self.host.fail_after = 'issues'
         self.assertTrue(self.command('start')['blocked'])
         self.assertEqual(self.command('start')['issue'], 7)
