@@ -169,6 +169,48 @@ class UpgradeIssue(unittest.TestCase):
         self.run_task("offline")
         self.assertEqual(self.data()["writes"], 0)
 
+    def test_major_advisories(self):
+        self.tag("3.0.0")
+        self.tag("3.1.0-rc.1")
+        self.tag("4")
+        self.tag("2.19.0")
+        report = self.run_task("new")
+        self.assertEqual(self.data()["writes"], 2, "missing stable major migration issue")
+        self.assertEqual(report["available_versions"], ["3.0.0", "2.20.0"])
+        self.assertEqual([x["version"] for x in report["update_issues"]], report["available_versions"])
+        self.assertEqual(report["available_version"], "3.0.0")
+        self.assertEqual(report["update_issue"]["number"], 1)
+        major, minor = self.data()["demo/app"]
+        self.assertIn("v3.0.0", major["title"])
+        self.assertIn("breaking changes", major["body"])
+        self.assertIn("migration", major["body"])
+        self.assertIn("v2.20.0", minor["title"])
+        self.run_task("again", cache="fresh")
+        self.run_task("new", state="resume", issue=12)
+        self.run_task("child", state="resume", parent=12, issue=13)
+        self.assertEqual(self.data()["writes"], 2)
+        self.tag("2.20.1")
+        self.run_task("patch")
+        self.assertEqual(self.data()["writes"], 3)
+        self.assertIn("v2.20.1", self.data()["demo/app"][-1]["title"])
+        self.tag("3.1.0")
+        self.tag("10.0.0")
+        self.run_task("later")
+        self.assertEqual(self.data()["writes"], 5)
+        self.assertEqual({x["title"].split()[-1] for x in self.data()["demo/app"]},
+                         {"v2.20.0", "v2.20.1", "v3.0.0", "v3.1.0", "v10.0.0"})
+
+    def test_never_activate_major(self):
+        self.git(self.source, "tag", "-d", "v2.20.0")
+        self.tag("3.0.0")
+        # This unsigned major must never reach the downloader, even with a wide range.
+        first = self.run_task("wide", policy={"mode":"auto", "before":"12.0.0"})
+        self.assertEqual(self.data()["writes"], 1, "major upgrade must be reported only")
+        self.assertEqual(first["available_version"], "3.0.0")
+        self.assertIn("3.0.0", first["reason"])
+        self.assertEqual(self.run_task("check")["digest"], first["digest"])
+        self.assertEqual(self.data()["writes"], 1)
+
     def test_lost_post_and_uncertain_writes(self):
         self.save(writes=0, failure="lost")
         confirmed = self.run_task("lost")
