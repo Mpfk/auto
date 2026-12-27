@@ -86,6 +86,11 @@ ends with the requested work and creates no issues.
    outside the project. Auto Developer includes a copy. Framework installation
    and a running desktop session are unnecessary in a prepared cloud environment.
 
+Auto [checks for updates](docs/auto/agent-flow.md#check-for-runtime-updates)
+when a new issue task starts. By default it reports newer releases and keeps
+the installed version. Retries, child tasks and resumes share the original
+verified build. No background jobs or edits to consumer repositories are needed.
+
 ## Validation and GitHub Actions
 
 GitHub can report an unstable PR when optional CI fails or is pending.

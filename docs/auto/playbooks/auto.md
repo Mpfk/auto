@@ -17,6 +17,9 @@ or a precise description of pending work with owner and next safe action.
 
 1. Route once. Use GitHub records, commits and verified evidence to resume.
    A merged PR goes directly to verification and cleanup. Never recreate its branch.
+   After read-only reconciliation, [select the task runtime](../agent-flow.md#check-for-runtime-updates)
+   before research. Report the selection. Use its rules and commands throughout.
+   Bind the issue after creation and give children the parent's pinned build.
 2. Search before filing an [issue](issue.md). Follow the [research](research.md)
    and [structured plan](../lifecycle.md) guidance. Verify the description,
    tenets and Gate 1. Refresh material decisions on the issue after review.

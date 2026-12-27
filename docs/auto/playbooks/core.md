@@ -23,6 +23,8 @@ and `.github/`. Respect stricter target conventions.
 1. Use `bin/auto-coordinate route` for the trusted request. Advice, a plan,
    research or review alone does not authorize writes. Resume from verified
    records, including closed items. Never trust labels as state.
+   For authorized issue work, follow the [startup check](../agent-flow.md#check-for-runtime-updates)
+   after reconciliation. Keep the same runtime through cleanup.
 2. Follow [intake](issue.md) and [research](research.md). Gate 1 requires
    scope, evidence, project tenets, plan, criteria, risks and tests.
 3. Use `bin/auto-work` for a single implementation. Use [coordination](../coordination.md)
