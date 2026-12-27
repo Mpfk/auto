@@ -99,6 +99,7 @@ def choose(task, root, cache, state, tmp):
     if mode == "auto" and eligible:
         local = releases[max(eligible, key=number)]
     best = number(local["version"])
+    available = None
     reason = "updates off"
     if mode != "off":
         repo = tmp / "git"
@@ -113,18 +114,19 @@ def choose(task, root, cache, state, tmp):
                 if not (best < number(v) < high and low <= number(v)):
                     continue
                 if mode == "check":
+                    available = v
                     reason = f"v{v} advertised, check only (unverified)"
                     break
                 candidate = download(source, v, tags[v], cache, tmp)
                 if candidate:
                     candidate["tag"] = tags[v]
                     releases[v] = candidate
-                    return candidate, "verified newer release"
+                    return candidate, "verified newer release", None
         except (Offline, subprocess.TimeoutExpired):
             reason = "offline or discovery timed out, using verified local build"
     if not low <= best < high:
         raise ValueError("no compatible verified runtime available")
-    return local, reason
+    return local, reason, available
 
 
 def location(task, root):
@@ -170,6 +172,7 @@ def select(req, root):
             if keys[-1] not in pins:
                 raise ValueError("missing parent pin")
         found = [pins[k] for k in keys if k in pins]
+        available = None
         if found:
             selected, reason = found[0], "existing task pin"
             if any(item != selected for item in found):
@@ -177,7 +180,7 @@ def select(req, root):
         elif phase == "resume":
             raise ValueError("missing task pin, restore trusted host state")
         else:
-            selected, reason = choose(task, root, cache, state, Path(work))
+            selected, reason, available = choose(task, root, cache, state, Path(work))
         identity = selected["digest"]
         if not re.fullmatch("[a-f0-9]{64}", identity) or digest(cache / identity) != identity:
             raise ValueError("runtime integrity failure")
@@ -189,4 +192,8 @@ def select(req, root):
         staged = Path(work) / "state"
         staged.write_text(json.dumps(state, sort_keys=True))
         staged.replace(path)
-        return dict(selected, runtime=str(cache / identity), reason=reason)
+        result = dict(selected, runtime=str(cache / identity), reason=reason)
+        # A release notice belongs to this fresh lookup only, never the durable pin.
+        if available:
+            result["available_version"] = available
+        return result

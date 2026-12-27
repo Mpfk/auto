@@ -457,7 +457,12 @@ def main():
         decision = route(req)
         require(decision["write"], "runtime selection requires authorized issue work")
         verify_origin(req["repo"])
-        return dict(decision, **select(req, ROOT))
+        result = select(req, ROOT)
+        if result.get("available_version") and req["grant"].get("file_updates") is True:
+            from auto_update_issue import track
+            transport = str(external(req["transport"])) if req.get("transport") else None
+            result["update_issue"] = track(req, result, transport)
+        return dict(decision, **result)
     return coordinate(req, args)
 
 
