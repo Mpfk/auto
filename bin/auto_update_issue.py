@@ -6,21 +6,32 @@ from pathlib import Path
 import subprocess
 
 from auto_host import Block, GitHub, holds, require, verify_origin
+from auto_release import number
 
 
 def description(repo, current, version, marker):
+    migration = ""
+    if number(version)[0] > number(current)[0]:
+        migration = """
+## Major version migration
+
+This release crosses a major version boundary. Review breaking changes,
+required adapter updates and the project's version policy. Document the
+migration steps and rollback plan. Obtain explicit approval before changing
+the allowed major or installing this release.
+"""
     return f"""{marker}
 ## Upgrade Auto to v{version}
 
 Auto is running v{current} in `{repo}`. A [newer stable tag](https://github.com/Mpfk/auto/tree/v{version})
 appeared during the startup check. This task keeps its original build.
 Installation requires a separate decision.
-
+{migration}
 ## Evidence and scope
 
 - [Compare the framework changes](https://github.com/Mpfk/auto/compare/v{current}...v{version}).
-  Discovery checks the version range only. Verify the signed tag and required
-  capabilities before adopting it.
+  Discovery reports an advertised tag. Verify its signature, source commit
+  and required capabilities before adopting it.
 - Identify whether this project uses a native snapshot or Auto Developer.
   Apply the smallest compatible change to that installation. Preserve local
   instructions, required checks and branch protections.
@@ -107,9 +118,8 @@ def reconcile(gh, req, current, version, receipt):
 API_ERRORS = (Block, OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError)
 
 
-def track(req, selection, transport):
+def track(req, selection, version, transport):
     """The coordinator has authorized the write, verified origin and persisted the task pin."""
-    version = selection["available_version"]
     token = hashlib.sha256((req["repo"].casefold() + "/" + version).encode()).hexdigest()
     directory = Path(selection["runtime"]).parent / "update-issues"
     receipt = directory / (token + ".json")

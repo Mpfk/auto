@@ -95,11 +95,16 @@ def choose(task, root, cache, state, tmp):
     if floor[0] != 2 or not low < high:
         raise ValueError("incompatible Auto version policy")
     releases = state["releases"]
-    eligible = [v for v in releases if low <= number(v) < high and number(v) > floor]
+
+    def installable(v):
+        candidate = number(v)
+        return candidate[0] == floor[0] and low <= candidate < high and candidate > floor
+
+    eligible = [v for v in releases if installable(v)]
     if mode == "auto" and eligible:
         local = releases[max(eligible, key=number)]
     best = number(local["version"])
-    available = None
+    notices = []
     reason = "updates off"
     if mode != "off":
         repo = tmp / "git"
@@ -107,26 +112,38 @@ def choose(task, root, cache, state, tmp):
         source = Source(repo, UPSTREAM, KEY)
         try:
             tags = discover(source)
-            reason = "no newer compatible release"
+            reason = ""
             if any(releases[v]["tag"] != tags[v] for v in tags.keys() & releases.keys()):
                 raise ValueError("previously verified tag moved")
+            # Report the newest stable tag in each newer major independently.
+            # A pending migration must not hide patches for the installed major.
+            seen = set()
             for v in sorted(tags, key=number, reverse=True):
-                if not (best < number(v) < high and low <= number(v)):
+                major = number(v)[0]
+                if major > floor[0] and major not in seen:
+                    notices.append(v)
+                    seen.add(major)
+                if not installable(v) or number(v) <= best:
                     continue
                 if mode == "check":
-                    available = v
-                    reason = f"v{v} advertised, check only (unverified)"
+                    notices.append(v)
                     break
                 candidate = download(source, v, tags[v], cache, tmp)
                 if candidate:
                     candidate["tag"] = tags[v]
                     releases[v] = candidate
-                    return candidate, "verified newer release", None
+                    local = candidate
+                    best = number(v)
+                    reason = "verified newer release"
+                    break
         except (Offline, subprocess.TimeoutExpired):
             reason = "offline or discovery timed out, using verified local build"
     if not low <= best < high:
         raise ValueError("no compatible verified runtime available")
-    return local, reason, available
+    if notices:
+        advertised = ", ".join("v" + v for v in notices) + " advertised (unverified)"
+        reason = reason + ". " + advertised if reason else advertised
+    return local, reason or "no newer compatible release", notices
 
 
 def location(task, root):
@@ -172,7 +189,7 @@ def select(req, root):
             if keys[-1] not in pins:
                 raise ValueError("missing parent pin")
         found = [pins[k] for k in keys if k in pins]
-        available = None
+        notices = []
         if found:
             selected, reason = found[0], "existing task pin"
             if any(item != selected for item in found):
@@ -180,7 +197,7 @@ def select(req, root):
         elif phase == "resume":
             raise ValueError("missing task pin, restore trusted host state")
         else:
-            selected, reason, available = choose(task, root, cache, state, Path(work))
+            selected, reason, notices = choose(task, root, cache, state, Path(work))
         identity = selected["digest"]
         if not re.fullmatch("[a-f0-9]{64}", identity) or digest(cache / identity) != identity:
             raise ValueError("runtime integrity failure")
@@ -194,6 +211,7 @@ def select(req, root):
         staged.replace(path)
         result = dict(selected, runtime=str(cache / identity), reason=reason)
         # A release notice belongs to this fresh lookup only, never the durable pin.
-        if available:
-            result["available_version"] = available
+        if notices:
+            result["available_versions"] = notices
+            result["available_version"] = notices[0]
         return result

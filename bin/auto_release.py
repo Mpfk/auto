@@ -44,13 +44,13 @@ class Source:
         return proc.stdout
 
     def discover(self):
-        listing = self.git("ls-remote", "--refs", "--tags", self.url, "refs/tags/v2.*",
+        listing = self.git("ls-remote", "--refs", "--tags", self.url, "refs/tags/v*",
                            network=True)
         tags = {}
         for line in listing.decode().splitlines():
             oid, ref = line.split("\t")
             name = ref.removeprefix("refs/tags/v")
-            if STABLE.fullmatch(name) and name.startswith("2.") and OID.fullmatch(oid):
+            if STABLE.fullmatch(name) and OID.fullmatch(oid):
                 tags[name] = oid
         return tags
 
