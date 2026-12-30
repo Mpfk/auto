@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from urllib.parse import unquote, urlsplit
 
+from .provision import prepare, read_config
 from .policy import DEFAULT_SOURCES, DEFAULT_TESTS, digest, in_roots, matches, require, settings
 
 
@@ -105,6 +106,9 @@ class Checkout:
         roots = self.config.get("TEST_DIRS", DEFAULT_TESTS).split()
         self.test_paths = [":(literal)" + root.rstrip("/") for root in roots]
         self.tmp = tmp
+        worktrees = [Path(field[9:]).resolve() for field in git("worktree", "list", "--porcelain", "-z").split("\0")
+                     if field.startswith("worktree ")]
+        self.provision = read_config(args.provision, worktrees)
         self.env = {
             "PATH": os.environ.get("PATH", os.defpath), "HOME": str(tmp), "TMPDIR": str(tmp),
             "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
@@ -140,7 +144,7 @@ class Checkout:
         # A reset alone cannot undo repository settings, hook changes or
         # tool caches. Keep commands and each red/green replay disposable.
         with tempfile.TemporaryDirectory(dir=self.tmp) as scratch:
-            env = dict(self.env, HOME=scratch, TMPDIR=scratch)
+            env = dict(self.env, HOME=scratch, TMPDIR=scratch, TEST_BASE=self.base)
             work = Path(scratch) / "work"
             git("clone", "--quiet", "--no-hardlinks", "--no-checkout", "--local",
                 str(self.repo), str(work), env=env)
@@ -156,9 +160,10 @@ class Checkout:
                     for rev in (test_source, "HEAD"))]
                 if roots:
                     git("restore", "--source", test_source, "--worktree", "--", *roots, cwd=work, env=env)
+            prepare(self.provision, work, env)
             result = subprocess.run(command, cwd=work, env=env, text=True,
                                     errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, timeout=1800)
+                                    stdin=subprocess.DEVNULL, timeout=self.provision.get("timeout_seconds", 1800))
             return result.returncode, result.stdout
 
     def test_tree(self, revision):

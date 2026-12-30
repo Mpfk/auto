@@ -25,6 +25,7 @@ def parser(action):
     p.add_argument("--issue", type=int)
     p.add_argument("--pr", type=int)
     p.add_argument("--runner", choices=PROVIDERS, default="local")
+    p.add_argument("--provision", help="Absolute path to trusted host provisioning JSON")
     p.add_argument("--adapter", help="Host-approved executable outside the checkout")
     p.add_argument("--risk", choices=RISKS, default="docs", help="Raise the risk floor")
     p.add_argument("--json", action="store_true")
@@ -38,6 +39,7 @@ def parser(action):
 
 
 def check_options(args):
+    require(not (args.provision and args.adapter), "Provisioning requires direct local or workspace execution")
     if args.repo:
         require(re.fullmatch(r"[\w-]+/[\w.-]+", args.repo) and args.repo.split("/")[1] not in (".", ".."),
                 "Invalid repository slug")
