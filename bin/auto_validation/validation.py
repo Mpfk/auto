@@ -65,14 +65,15 @@ class Validation:
             key = [name, spec.copy(), inputs, repo.base, policy["policy"]]
             # Historical fingerprints can reconcile pending work and failures,
             # never supply coverage. Bind each to the providers it described.
-            legacy = {digest(key): spec["providers"]}
+            legacy = {digest(key): spec["providers"],
+                      digest([PROOF_VERSION, *key]): spec["providers"]}
             if spec["providers"] == ["local", "workspace"]:
                 old = ["github-actions", "local", "workspace"]
                 prior = [name, dict(spec, providers=old), inputs, repo.base, policy["policy"]]
                 legacy[digest(prior)] = old
                 legacy[digest([PROOF_VERSION, *prior])] = old
             self.legacy_providers[name] = legacy
-            spec["inputs"] = digest([PROOF_VERSION, *key])
+            spec["inputs"] = digest([PROOF_VERSION, "pinned-base/v1", repo.provision, *key])
         result.update(self.identity, issue=args.issue, required=sorted(self.checks), attempts=[], reused=[],
                       missing=sorted(self.checks), availability={}, coverage="incomplete")
         self.found = {}

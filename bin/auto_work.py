@@ -47,6 +47,8 @@ def preflight(scope, pr, base):
                '--runner', scope.get('runner', 'local'), '--json']
     if scope.get('adapter'):
         command += ['--adapter', str(outside_checkout(scope['adapter']))]
+    if 'provision' in scope:
+        command += ['--provision', str(outside_checkout(scope['provision']))]
     if scope.get('risk'):
         command += ['--risk', scope['risk']]
     result = subprocess.run(command, capture_output=True, text=True)

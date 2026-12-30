@@ -15,6 +15,46 @@ Choose `local` for a laptop or `workspace` for an isolated development host. A p
 
 The runner restores the integration tree before every check, including documentation. Each command and test-first replay gets a disposable Git clone without a remote, a fresh home and temporary directory, and a minimal environment. It computes the actual merged tree and fails on conflicts. It discards uncommitted changes, existing build outputs and ignored files. Ensure all required inputs are committed or provisioned in the approved runner image. **A clone is not an OS security boundary.** Run untrusted changes only in host-isolated disposable environments with no access to credentials, writable trusted code, evidence storage, deploy keys or user data. Keep the GitHub client outside the test boundary.
 
+### Pinned base and optional offline inputs
+
+Every isolated command and Red/Green replay receives `TEST_BASE`, the
+verified integration commit SHA. Use it for comparisons such as
+`git diff --name-only "$TEST_BASE"...HEAD`. There is no remote. The
+invoking shell cannot replace the SHA by exporting its own `TEST_BASE`.
+
+For direct local or workspace execution, pass `--provision /absolute/host.json`
+to `auto-validate` or `auto-review-preflight`. Supply the same absolute filename
+in the trusted `auto-work` scope's `provision` field for completion. A provider
+adapter manages its own environment and cannot be combined with this option.
+The file and all referenced directories must live outside every project
+worktree. Only the invoking host can choose these inputs. For example,
+
+```json
+{
+  "npm_cache": "/opt/test-inputs/npm",
+  "PLAYWRIGHT_BROWSERS_PATH": "/opt/test-inputs/browsers",
+  "LD_LIBRARY_PATH": "/opt/test-inputs/lib",
+  "timeout_seconds": 3600
+}
+```
+
+All fields are optional. Omit the file for the original minimal tool environment.
+Use an immutable, credential-free cache primed by the runner for the reviewed
+lockfile on the same platform. With `npm_cache`, every execution requires
+`package-lock.json` and gets its own copy of the cache's `_cacache` directory.
+Auto runs `npm ci --offline --ignore-scripts --no-audit --no-fund` before
+the test. Setup failures stop validation, including replay. Projects that need
+installation scripts must use a separately approved runner. As always, isolate
+untrusted code at the host boundary and enforce egress policy there.
+
+Use a single trusted, read-only library directory. When the host has verified
+browser prerequisites separately, it may set
+`"PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS": "1"` alongside the browser
+path. No arbitrary environment keys are accepted. The command timeout defaults
+to 1800 seconds and accepts integer values from 1 to 14400. Offline preparation
+has a separate 600-second limit. Configuration is included in the check input
+digest. Keep the file private and out of the target project.
+
 ## Configure the approved base
 
 `workflow.conf` uses literal assignments. Set `TEST_CMD` to the full suite, or leave it empty for a single detected project marker. Missing or ambiguous commands require configuration. Detection never edits the project. A pre-push test, skipped hook, empty check list or editable PASS cannot substitute for validation.
