@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-30
+
+### Added
+
+- Use an optional host-owned `--provision` file to prepare offline npm
+  dependencies, browser paths and command timeouts in disposable checks
+  and test replays ([#202](https://github.com/Mpfk/auto/pull/202)).
+
+### Fixed
+
+- Isolated checks and replays now receive the verified integration commit
+  in `TEST_BASE` so diff-based projects can select tests without a remote
+  ([#201](https://github.com/Mpfk/auto/issues/201)).
+
 ## [2.1.0] - 2026-12-27
 
 ### Added
@@ -139,7 +153,8 @@ First properly signed release. Supersedes the unsigned `v0.1.0` pilot tag.
 - Copilot agent definitions (`.github/agents/`) for GitHub-native orchestration.
 - Documentation: `docs/auto/agent-flow.md`, `docs/auto/github-access.md`, `docs/auto/copilot-cloud-setup.md`.
 
-[Unreleased]: https://github.com/Mpfk/auto/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Mpfk/auto/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/Mpfk/auto/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/Mpfk/auto/compare/v2.0.1...v2.1.0
 [2.0.1]: https://github.com/Mpfk/auto/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Mpfk/auto/compare/v0.4.0...v2.0.0
